@@ -21,6 +21,34 @@ zwischen Handy und PC synchronisiert; ohne Anmeldung bleiben sie lokal im Browse
 - Lokal testen mit Emulator: `firebase emulators:start --only auth,firestore`, dann
   `http://localhost:8000/?emulator` öffnen.
 
+## Automatisch per PC: TrinkgeldSync
+
+`pc-sync/` enthält ein kleines Windows-Programm (`TrinkgeldSync.exe`), das unsichtbar
+beim PC-Start läuft und alle 15 Minuten (nachts stündlich) aus dem flaschenpost-
+Mitarbeiterportal liest:
+
+- **Arbeitszeiten** pro Tag (gearbeitete Minuten) → Schichten im Tracker
+- **Schichtplan** (kommende Schichten) → „geplant“ und Prognose
+- **Trinkgeld** mit Datum und Status (ausgezahlt / auszahlungsbereit / reserviert)
+  → Online-TG exakt pro Schicht
+
+Es benutzt ausschließlich GET-Anfragen auf eine feste Liste von Lese-Adressen
+(`READ_ONLY_PATHS`). Schichten annehmen/tauschen/absagen ist nicht eingebaut und wird blockiert.
+
+Die Daten landen im Google-Konto als Feld `portal` im Dokument `tipTracker/{uid}`
+(die bestehenden Firestore-Regeln erlauben das). Die Webseite rechnet daraus alles
+selbst; manuell kommt nur noch **Bar-Trinkgeld** dazu (Eintrag mit `meta.day` = Schichttag).
+
+**Einrichten:** `TrinkgeldSync.exe` doppelklicken → Seite `http://localhost:47811` öffnet sich:
+1. flaschenpost-E-Mail + Passwort (werden mit Windows-DPAPI verschlüsselt in
+   `%APPDATA%\TrinkgeldSync\secrets.bin` gespeichert, danach meldet sich das Programm
+   meist per Refresh-Token an),
+2. „Mit Google verbinden“ – dasselbe Konto wie im Tracker.
+
+Autostart: Registry `HKCU\…\Run\TrinkgeldSync` (abschaltbar auf der Einrichtungsseite).
+Protokoll: `%APPDATA%\TrinkgeldSync\sync.log`. Neu bauen: `pc-sync\build.bat`
+(braucht Python + `pip install pyinstaller`).
+
 ## Was angezeigt wird
 
 | Bereich | Inhalt |

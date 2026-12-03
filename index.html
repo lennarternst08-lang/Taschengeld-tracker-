@@ -3,95 +3,125 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f766e">
+  <meta name="theme-color" content="#0b1214">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Trinkgeld">
   <title>Trinkgeld-Tracker</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=202611271047">
+  <link rel="stylesheet" href="styles.css?v=202612021500">
 </head>
 <body>
   <header class="top">
     <button class="icon-btn" id="prevMonth" aria-label="Vorheriger Monat">‹</button>
     <div class="month">
       <div class="month-label" id="monthLabel">–</div>
-      <div class="month-sub" id="monthSub"></div>
+      <button class="sync-pill" id="syncPill" type="button"><span class="dot"></span><span id="syncText">…</span></button>
     </div>
     <button class="icon-btn" id="nextMonth" aria-label="Nächster Monat">›</button>
-    <button class="icon-btn acct" id="accountBtn" data-state="loading" aria-label="Google-Konto">
-      <span class="acct-ico" id="accountIco">☁</span><span class="dot" aria-hidden="true"></span>
+    <button class="icon-btn acct" id="accountBtn" data-state="loading" aria-label="Konto & Einstellungen">
+      <span class="acct-ico" id="accountIco">☁</span><span class="adot" aria-hidden="true"></span>
     </button>
-    <button class="icon-btn gear" id="openSettings" aria-label="Einstellungen">⚙</button>
   </header>
 
   <main>
-    <!-- Erststart-Hinweis -->
-    <section class="card onboarding" id="onboarding" hidden>
-      <h2>Los geht's</h2>
-      <p>Trag einmal deinen aktuellen Stand ein: gearbeitete Stunden, geplante Stunden und dein Trinkgeld. Danach reicht nach jeder Schicht ein Klick auf <b>Schicht</b>.</p>
+    <!-- Ohne Portal-Daten: Hinweis -->
+    <section class="card intro" id="intro" hidden>
+      <h2>Automatisch statt abtippen</h2>
+      <p>Mit dem PC-Programm <b>TrinkgeldSync</b> kommen Stunden, Schichtplan und Online-Trinkgeld automatisch aus dem flaschenpost-Portal. Du trägst nur noch Bar-Trinkgeld ein.</p>
+      <ol class="steps">
+        <li><b>Mit Google anmelden</b> (☁ oben rechts) – auf Handy und PC dasselbe Konto.</li>
+        <li><b>TrinkgeldSync.exe</b> auf dem PC starten und einmal einrichten.</li>
+      </ol>
       <div class="btn-row">
-        <button class="btn primary" data-open="sheetState">Stand eintragen</button>
         <button class="btn google" data-login hidden><span class="g">G</span> Mit Google anmelden</button>
+        <button class="btn" data-open="sheetState">Manuell eintragen</button>
       </div>
     </section>
 
-    <!-- Aktuell -->
-    <section class="card hero">
-      <div class="label">Aktuelle Auszahlung</div>
+    <!-- Letzte Schicht -->
+    <section class="card last" id="lastCard" hidden>
+      <div class="eyebrow"><span>Letzte Schicht</span><span id="lastDate"></span></div>
+      <div class="last-main">
+        <div>
+          <div class="big" id="lastTotal">0 €</div>
+          <div class="muted" id="lastSub"></div>
+        </div>
+        <div class="ring" id="lastRing" aria-hidden="true"><span id="lastPerHour">0 €</span><small>pro Std.</small></div>
+      </div>
+      <div class="chips3">
+        <div class="pill"><small>Lohn</small><b id="lastPay">0 €</b></div>
+        <div class="pill on"><small>Online-TG</small><b id="lastOnline">0 €</b></div>
+        <div class="pill cash"><small>Bar-TG</small><b id="lastCash">–</b></div>
+      </div>
+      <form class="quick" id="quickCash" hidden>
+        <div class="quick-head">Bar-Trinkgeld dieser Schicht?</div>
+        <div class="quick-row">
+          <input name="cash" inputmode="decimal" placeholder="0,00 €" autocomplete="off" aria-label="Bar-Trinkgeld">
+          <button type="submit" class="btn primary">Speichern</button>
+        </div>
+        <div class="chips" data-target="cash" data-mode="add">
+          <button type="button" value="1">+1</button><button type="button" value="2">+2</button><button type="button" value="5">+5</button><button type="button" value="10">+10</button>
+          <button type="button" class="none" id="noCash">kein Bar-TG</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Monat -->
+    <section class="card hero" id="monthCard">
+      <div class="eyebrow"><span id="monthTitle">Bisher</span><span id="monthHint"></span></div>
       <div class="big" id="totalNow">0,00 €</div>
-      <div class="sub">inkl. Trinkgeld</div>
+      <div class="muted">Lohn + Trinkgeld</div>
       <div class="split">
-        <div>
-          <div class="label">Lohn ohne TG</div>
-          <div class="mid" id="payNow">0,00 €</div>
-          <div class="tiny" id="payNowHint">0 h × 14 €</div>
-        </div>
-        <div>
-          <div class="label">Trinkgeld</div>
-          <div class="mid" id="tips">0,00 €</div>
-          <div class="tiny" id="tipsHint">online 0 € · bar 0 €</div>
-        </div>
+        <div><small>Lohn</small><b id="payNow">0 €</b><span class="tiny muted" id="payNowHint"></span></div>
+        <div><small>Trinkgeld</small><b id="tips">0 €</b><span class="tiny muted" id="tipsHint"></span></div>
       </div>
-    </section>
-
-    <!-- Kennzahlen -->
-    <section class="tiles">
-      <div class="tile accent">
-        <div class="label">Ø TG pro Std.</div>
-        <div class="mid" id="tipPerHour">0,00 €</div>
-      </div>
-      <div class="tile">
-        <div class="label">Gearbeitet</div>
-        <div class="mid" id="worked">0 h</div>
-      </div>
-      <div class="tile">
-        <div class="label">Geplant noch</div>
-        <div class="mid" id="planned">0 h</div>
+      <div class="tiles">
+        <div class="tile"><small>Gearbeitet</small><b id="worked">0 h</b></div>
+        <div class="tile"><small>Ø TG / Std.</small><b id="tipPerHour">0 €</b></div>
+        <div class="tile accent"><small>Ø gesamt / Std.</small><b id="perHour">0 €</b></div>
       </div>
     </section>
 
     <!-- Prognose -->
-    <section class="card">
+    <section class="card" id="forecastCard">
       <div class="row-head">
         <h2>Prognose Monatsende</h2>
-        <span class="pill" id="totalHours">0 h</span>
+        <span class="tag" id="totalHours">0 h</span>
       </div>
       <div class="progress" aria-hidden="true"><div class="bar" id="progressBar"></div></div>
-      <div class="tiny muted" id="progressHint">0 h gearbeitet + 0 h geplant</div>
+      <div class="tiny muted" id="progressHint"></div>
       <dl class="rows">
-        <div class="r"><dt>Lohn ohne Trinkgeld</dt><dd id="payMonth">0,00 €</dd></div>
-        <div class="r"><dt>mit bisherigem Trinkgeld</dt><dd id="forecastCurrentTips">0,00 €</dd></div>
-        <div class="r strong"><dt>mit hochgerechnetem TG<span class="tiny muted" id="projHint"></span></dt><dd id="forecastProjected">0,00 €</dd></div>
+        <div class="r"><dt>Lohn</dt><dd id="payMonth">0 €</dd></div>
+        <div class="r"><dt>+ bisheriges Trinkgeld</dt><dd id="forecastCurrentTips">0 €</dd></div>
+        <div class="r strong"><dt>+ hochgerechnetes Trinkgeld<span class="tiny muted" id="projHint"></span></dt><dd id="forecastProjected">0 €</dd></div>
       </dl>
     </section>
 
-    <!-- Verlauf -->
-    <section class="card">
+    <!-- Schichten -->
+    <section class="card" id="shiftCard" hidden>
+      <div class="row-head"><h2>Schichten</h2><span class="tiny muted">tippen für Bar-TG</span></div>
+      <ul class="shifts" id="shiftList"></ul>
+    </section>
+
+    <!-- Online-TG Status -->
+    <section class="card" id="tipCard" hidden>
+      <div class="row-head"><h2>Online-Trinkgeld</h2><span class="tag" id="tipSum">0 €</span></div>
+      <div class="stack" id="tipStack" aria-hidden="true"></div>
+      <dl class="rows compact">
+        <div class="r"><dt><i class="sw paid"></i>ausgezahlt</dt><dd id="tPaid">0 €</dd></div>
+        <div class="r"><dt><i class="sw ready"></i>auszahlungsbereit</dt><dd id="tReady">0 €</dd></div>
+        <div class="r"><dt><i class="sw reserved"></i>reserviert</dt><dd id="tReserved">0 €</dd></div>
+      </dl>
+      <p class="tiny muted">Gesamtstand laut Portal. Reserviertes TG wird ausgezahlt, sobald die Kundenrechnung bezahlt ist – bei geplatzten Lastschriften kann ein Teil wegfallen.</p>
+    </section>
+
+    <!-- Verlauf (manuelle Einträge) -->
+    <section class="card" id="logCard">
       <div class="row-head">
-        <h2>Verlauf</h2>
+        <h2>Deine Einträge</h2>
         <button class="link" id="toggleLog" hidden>Alle</button>
       </div>
       <ul class="log" id="log"></ul>
@@ -101,68 +131,25 @@
     <p class="foot muted tiny" id="footNote">Daten bleiben lokal auf diesem Gerät gespeichert.</p>
   </main>
 
-  <!-- Schnellaktionen -->
-  <nav class="actions">
+  <!-- Aktionen -->
+  <nav class="actions" id="actionsAuto">
+    <button class="act primary" data-open="sheetCash"><span>＋</span>Bar-Trinkgeld</button>
+  </nav>
+  <nav class="actions legacy" id="actionsManual" hidden>
     <button class="act primary" data-open="sheetShift"><span>＋</span>Schicht</button>
     <button class="act" data-open="sheetOnline"><span>📱</span>Online-TG</button>
     <button class="act" data-open="sheetCash"><span>💶</span>Bar-TG</button>
     <button class="act" data-open="sheetState"><span>✎</span>Stand</button>
   </nav>
 
-  <!-- Sheet: Schicht -->
-  <dialog class="sheet" id="sheetShift">
-    <form method="dialog" data-action="shift">
-      <div class="sheet-head"><h3>Schicht eintragen</h3><button type="button" class="x" data-close aria-label="Schließen">✕</button></div>
-
-      <label class="field">
-        <span>Stunden</span>
-        <input name="hours" inputmode="decimal" placeholder="z. B. 6:30" autocomplete="off">
-      </label>
-      <div class="hint" data-hint="hm:hours"></div>
-      <div class="chips" data-target="hours" data-mode="set">
-        <button type="button" value="4">4 h</button><button type="button" value="5">5 h</button><button type="button" value="6">6 h</button><button type="button" value="7">7 h</button><button type="button" value="8">8 h</button>
-      </div>
-
-      <label class="field">
-        <span>Bar-Trinkgeld</span>
-        <input name="cash" inputmode="decimal" placeholder="0" autocomplete="off">
-      </label>
-      <div class="chips" data-target="cash" data-mode="add">
-        <button type="button" value="1">+1</button><button type="button" value="2">+2</button><button type="button" value="5">+5</button><button type="button" value="10">+10</button><button type="button" value="0" class="clear">0</button>
-      </div>
-
-      <label class="field">
-        <span>Online-TG – neuer Gesamtstand <em class="muted">(optional)</em></span>
-        <input name="onlineTotal" inputmode="decimal" autocomplete="off">
-      </label>
-      <div class="hint" data-hint="onlineTotal"></div>
-
-      <label class="check">
-        <input type="checkbox" name="fromPlan" checked>
-        <span>Von geplanten Stunden abziehen <em class="muted" data-hint="planned"></em></span>
-      </label>
-
-      <button type="submit" class="btn primary block">Speichern</button>
-    </form>
-  </dialog>
-
-  <!-- Sheet: Online -->
-  <dialog class="sheet" id="sheetOnline">
-    <form method="dialog" data-action="online">
-      <div class="sheet-head"><h3>Online-Trinkgeld</h3><button type="button" class="x" data-close aria-label="Schließen">✕</button></div>
-      <label class="field">
-        <span>Gesamtstand laut Flaschenpost-App (dieser Monat)</span>
-        <input name="onlineTotal" inputmode="decimal" autocomplete="off">
-      </label>
-      <div class="hint" data-hint="onlineTotal"></div>
-      <button type="submit" class="btn primary block">Speichern</button>
-    </form>
-  </dialog>
-
-  <!-- Sheet: Bar -->
+  <!-- Sheet: Bar-TG -->
   <dialog class="sheet" id="sheetCash">
     <form method="dialog" data-action="cash">
-      <div class="sheet-head"><h3>Bar-Trinkgeld hinzufügen</h3><button type="button" class="x" data-close aria-label="Schließen">✕</button></div>
+      <div class="sheet-head"><h3>Bar-Trinkgeld</h3><button type="button" class="x" data-close aria-label="Schließen">✕</button></div>
+      <label class="field" id="dayField">
+        <span>Schicht</span>
+        <select name="day"></select>
+      </label>
       <label class="field">
         <span>Betrag (negativ zum Korrigieren)</span>
         <input name="cash" inputmode="decimal" placeholder="z. B. 7" autocomplete="off">
@@ -175,11 +162,56 @@
     </form>
   </dialog>
 
-  <!-- Sheet: Stand -->
+  <!-- Sheet: Schicht (manuell, ohne PC-Sync) -->
+  <dialog class="sheet" id="sheetShift">
+    <form method="dialog" data-action="shift">
+      <div class="sheet-head"><h3>Schicht eintragen</h3><button type="button" class="x" data-close aria-label="Schließen">✕</button></div>
+      <label class="field">
+        <span>Stunden</span>
+        <input name="hours" inputmode="decimal" placeholder="z. B. 6:30" autocomplete="off">
+      </label>
+      <div class="hint" data-hint="hm:hours"></div>
+      <div class="chips" data-target="hours" data-mode="set">
+        <button type="button" value="4">4 h</button><button type="button" value="5">5 h</button><button type="button" value="6">6 h</button><button type="button" value="7">7 h</button><button type="button" value="8">8 h</button>
+      </div>
+      <label class="field">
+        <span>Bar-Trinkgeld</span>
+        <input name="cash" inputmode="decimal" placeholder="0" autocomplete="off">
+      </label>
+      <div class="chips" data-target="cash" data-mode="add">
+        <button type="button" value="1">+1</button><button type="button" value="2">+2</button><button type="button" value="5">+5</button><button type="button" value="10">+10</button><button type="button" value="0" class="clear">0</button>
+      </div>
+      <label class="field">
+        <span>Online-TG – neuer Gesamtstand <em class="muted">(optional)</em></span>
+        <input name="onlineTotal" inputmode="decimal" autocomplete="off">
+      </label>
+      <div class="hint" data-hint="onlineTotal"></div>
+      <label class="check">
+        <input type="checkbox" name="fromPlan" checked>
+        <span>Von geplanten Stunden abziehen <em class="muted" data-hint="planned"></em></span>
+      </label>
+      <button type="submit" class="btn primary block">Speichern</button>
+    </form>
+  </dialog>
+
+  <!-- Sheet: Online (manuell) -->
+  <dialog class="sheet" id="sheetOnline">
+    <form method="dialog" data-action="online">
+      <div class="sheet-head"><h3>Online-Trinkgeld</h3><button type="button" class="x" data-close aria-label="Schließen">✕</button></div>
+      <label class="field">
+        <span>Gesamtstand dieser Monat</span>
+        <input name="onlineTotal" inputmode="decimal" autocomplete="off">
+      </label>
+      <div class="hint" data-hint="onlineTotal"></div>
+      <button type="submit" class="btn primary block">Speichern</button>
+    </form>
+  </dialog>
+
+  <!-- Sheet: Stand (manuell) -->
   <dialog class="sheet" id="sheetState">
     <form method="dialog" data-action="state">
       <div class="sheet-head"><h3>Stand eintragen</h3><button type="button" class="x" data-close aria-label="Schließen">✕</button></div>
-      <p class="muted tiny">Gesamtwerte für diesen Monat. Nur geänderte Felder werden übernommen.</p>
+      <p class="muted tiny">Nur nötig ohne PC-Sync. Gesamtwerte für diesen Monat.</p>
       <div class="grid2">
         <label class="field"><span>Gearbeitet (Std:Min)</span><input name="worked" inputmode="decimal" autocomplete="off"><div class="hint" data-hint="hm:worked"></div></label>
         <label class="field"><span>Geplant noch (Std:Min)</span><input name="planned" inputmode="decimal" autocomplete="off"><div class="hint" data-hint="hm:planned"></div></label>
@@ -202,26 +234,33 @@
         <button type="button" class="btn google" data-login hidden><span class="g">G</span> Anmelden</button>
         <button type="button" class="btn" id="logoutBtn" hidden>Abmelden</button>
       </div>
+      <div class="account" id="pcBox">
+        <div class="acc-info">
+          <div class="acc-title">PC-Sync (TrinkgeldSync)</div>
+          <div class="tiny muted" id="pcSub">Noch keine Daten vom PC.</div>
+        </div>
+      </div>
       <div class="grid2">
         <label class="field"><span>Stundenlohn (€)</span><input name="wage" inputmode="decimal" autocomplete="off"></label>
         <label class="field"><span>Abzüge vom Lohn (%)</span><input name="deductionPct" inputmode="decimal" autocomplete="off"></label>
       </div>
-      <p class="muted tiny">Abzüge nur auf den Lohn, nicht aufs Trinkgeld. Beim Minijob meist 0 % (bzw. 3,6 % mit Rentenversicherung).</p>
+      <p class="muted tiny">Abzüge nur auf den Lohn, nicht aufs Trinkgeld. Minijob meist 0 % (3,6 % mit Rentenversicherung).</p>
       <button type="submit" class="btn primary block">Speichern</button>
       <hr>
       <div class="grid2">
+        <button type="button" class="btn" id="manualBtn">Manuell eintragen</button>
         <button type="button" class="btn" id="exportBtn">Export (JSON)</button>
         <button type="button" class="btn" id="importBtn">Import (JSON)</button>
+        <button type="button" class="btn danger" id="resetMonth">Monat leeren</button>
       </div>
       <input type="file" id="importFile" accept="application/json,.json" hidden>
-      <button type="button" class="btn danger block" id="resetMonth">Diesen Monat leeren</button>
     </form>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="calc.js?v=202611271047"></script>
-  <script src="app.js?v=202611271047"></script>
-  <script type="module" src="sync.js?v=202611271047"></script>
+  <script src="calc.js?v=202612021500"></script>
+  <script src="app.js?v=202612021500"></script>
+  <script type="module" src="sync.js?v=202612021500"></script>
 </body>
 </html>

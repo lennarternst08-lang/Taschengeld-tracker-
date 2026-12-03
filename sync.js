@@ -9,7 +9,7 @@
  * dadurch überschreiben sich Handy und PC nicht gegenseitig. Offline-Änderungen
  * werden von Firestore zwischengespeichert und später hochgeladen.
  */
-import { firebaseConfig, firestoreDatabaseId } from './firebase-config.js?v=202611271047';
+import { firebaseConfig, firestoreDatabaseId } from './firebase-config.js?v=202612021500';
 
 const V = '12.6.0';
 const CDN = `https://www.gstatic.com/firebasejs/${V}`;
@@ -132,16 +132,17 @@ async function main() {
     }
 
     // 2) Live-Abgleich
-    let settings = null, months = null;
+    let settings = null, months = null, portal;
     let pendU = false, pendM = false, cacheU = true, cacheM = true;
     const push = () => {
       if (session !== me || months === null || settings === undefined) return;
-      T.setFromCloud({ settings: settings || T.getLocal().settings, months }, user.uid);
+      T.setFromCloud({ settings: settings || T.getLocal().settings, months, portal }, user.uid);
       T.setAccount({ ...accountBase(user), state: 'in', pending: pendU || pendM, offline: cacheU && cacheM });
     };
     settings = undefined;
     me.unsubs.push(onSnapshot(userRef, { includeMetadataChanges: true }, (snap) => {
       settings = snap.exists() ? snap.data().settings || null : null;
+      portal = snap.exists() ? snap.data().portal || null : null; // vom PC-Programm (TrinkgeldSync)
       pendU = snap.metadata.hasPendingWrites;
       cacheU = snap.metadata.fromCache;
       push();

@@ -70,4 +70,37 @@ const thirds = [1, 2, 3].map(() => e({ worked: C.parseHours('0:20') }));
 assert.strictEqual(C.fmtHM(C.totals(thirds).worked), '1:00');
 assert.strictEqual(C.summary(thirds, S).payNow, 14);
 
+// Portal-Daten (automatisch vom PC-Programm)
+const portal = {
+  hourlyWage: 14,
+  days: [{ date: '2026-11-30', minutes: 281, wage: 14 }, { date: '2026-12-01', minutes: 321, wage: 14 }],
+  shifts: [{ date: '2026-12-07', start: '2026-12-07T16:00:00+00:00', minutes: 300 },
+           { date: '2026-12-12', start: '2026-12-12T08:15:00+00:00', minutes: 420 }],
+  tips: [{ date: '2026-11-30', amount: 10, status: 'reserved' }, { date: '2026-11-25', amount: 3, status: 'paid' },
+         { date: '2026-12-01', amount: 9, status: 'reserved' }]
+};
+const dec = C.portalMonth(portal, [{ kind: 'cash', d: { cash: 6 }, meta: { day: '2026-12-01' } }], '2026-12', S, '2026-12-02');
+assert.strictEqual(dec.worked, C.rH(321 / 60));
+assert.strictEqual(dec.online, 9);
+assert.strictEqual(dec.cash, 6);
+assert.strictEqual(dec.last.date, '2026-12-01');
+assert.strictEqual(dec.last.pay, 74.9);
+assert.strictEqual(dec.last.total, 89.9);
+assert.strictEqual(dec.planned_h, 12);
+assert.strictEqual(dec.payMonth, C.r2(74.9 + 12 * 14));
+assert.deepStrictEqual(C.tipStatus(portal), { paid: 3, ready: 0, reserved: 19, sum: 22 });
+// Alte Bar-TG-Einträge ohne Tag: per Datum einer Schicht zugeordnet, sonst "ohne Schicht"
+const nov = C.portalMonth(portal, [
+  { kind: 'state', ts: '2026-11-27T10:46:00Z', d: { online: 45, cash: 46, worked: 29 } },
+  { kind: 'shift', ts: '2026-11-30T19:28:00Z', d: { worked: 4.6, cash: 5, online: 10 } }
+], '2026-11', S, '2026-12-02');
+assert.strictEqual(nov.cash, 51);
+assert.strictEqual(nov.cashFree, 46);
+assert.strictEqual(nov.rows.find((r) => r.date === '2026-11-30').cash, 5);
+assert.strictEqual(nov.online, 13);                  // manuelle Online-Werte werden ignoriert
+assert.strictEqual(nov.planned.length, 0);
+assert.strictEqual(nov.rows.find((r) => r.date === '2026-11-30').cashCovered, false); // hat eigenes Bar-TG
+assert.strictEqual(nov.rows.find((r) => r.date === '2026-11-25').cashCovered, true);   // Tag mit TG, vor dem Gesamt-Eintrag
+assert.ok(C.portalHasMonth(portal, '2026-11') && !C.portalHasMonth(portal, '2026-10'));
+
 console.log('Alle Tests bestanden ✓');

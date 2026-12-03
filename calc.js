@@ -164,6 +164,141 @@
     return !FIELDS.some(function (f) { return d[f]; });
   }
 
+  /* ---------- Automatische Daten aus dem Mitarbeiterportal ----------
+   * Das PC-Programm (pc-sync) legt im Google-Konto ein Objekt `portal` ab:
+   *   { fetchedAt, hourlyWage,
+   *     days:   [{ date:'2026-12-01', minutes:321, wage:14 }],        gearbeitet
+   *     shifts: [{ date, start:'…Z', minutes:300, type:'Fix'|'Flex' }], geplant
+   *     tips:   [{ date, amount, status:'paid'|'ready'|'reserved' }] } Online-TG
+   * Manuell kommt nur noch Bar-Trinkgeld dazu (Einträge mit d.cash und
+   * meta.day = Schichttag). Alte Einträge ohne Tag werden – wenn möglich –
+   * über ihr Datum einer Schicht zugeordnet.
+   */
+
+  function ymd(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  function portalHasMonth(portal, key) {
+    if (!portal) return false;
+    var inM = function (x) { return String(x.date).slice(0, 7) === key; };
+    return (portal.days || []).some(inM) || (portal.tips || []).some(inM) || (portal.shifts || []).some(inM);
+  }
+
+  /** Online-TG nach Status über alle Zeiten (wie im Portal angezeigt) */
+  function tipStatus(portal, key) {
+    var o = { paid: 0, ready: 0, reserved: 0, sum: 0 };
+    ((portal && portal.tips) || []).forEach(function (t) {
+      if (key && String(t.date).slice(0, 7) !== key) return;
+      if (o[t.status] != null) o[t.status] += Number(t.amount) || 0;
+    });
+    o.paid = r2(o.paid); o.ready = r2(o.ready); o.reserved = r2(o.reserved);
+    o.sum = r2(o.paid + o.ready + o.reserved);
+    return o;
+  }
+
+  /**
+   * Monatsansicht aus Portal-Daten + manuellen Bar-TG-Einträgen.
+   * today: 'YYYY-MM-DD' (für geplante Schichten)
+   */
+  function portalMonth(portal, entries, key, settings, today) {
+    var wage0 = Number(settings && settings.wage) || Number(portal && portal.hourlyWage) || 0;
+    var factor = 1 - (Number(settings && settings.deductionPct) || 0) / 100;
+    var inM = function (date) { return String(date).slice(0, 7) === key; };
+
+    var rows = {};
+    function row(date) {
+      if (!rows[date]) rows[date] = { date: date, minutes: 0, hours: 0, wage: wage0, online: 0, cash: 0, cashSet: false, onlineStatus: {} };
+      return rows[date];
+    }
+    ((portal && portal.days) || []).forEach(function (d) {
+      if (!inM(d.date)) return;
+      var r = row(d.date);
+      r.minutes += Number(d.minutes) || 0;
+      if (Number(d.wage)) r.wage = Number(d.wage);
+    });
+    ((portal && portal.tips) || []).forEach(function (t) {
+      if (!inM(t.date)) return;
+      var r = row(t.date);
+      r.online += Number(t.amount) || 0;
+      r.onlineStatus[t.status] = r2((r.onlineStatus[t.status] || 0) + (Number(t.amount) || 0));
+    });
+
+    var cashFree = 0, freeUntil = '';
+    (entries || []).forEach(function (e) {
+      var c = Number(e.d && e.d.cash) || 0;
+      var day = e.meta && e.meta.day;
+      if (!day && c && (e.kind === 'cash' || e.kind === 'shift') && e.ts) {
+        var guess = ymd(new Date(e.ts));
+        if (rows[guess] && rows[guess].minutes > 0) day = guess;
+      }
+      if (day && inM(day)) {
+        var r = row(day);
+        r.cash += c;
+        r.cashSet = true;
+      } else if (c) {
+        cashFree += c;
+        // Ein Gesamt-Eintrag ohne Schicht deckt alle Schichten bis zu seinem Datum ab
+        var upto = e.ts ? ymd(new Date(e.ts)) : '';
+        if (upto > freeUntil) freeUntil = upto;
+      }
+    });
+
+    var list = Object.keys(rows).sort().map(function (k) {
+      var r = rows[k];
+      r.hours = rH(r.minutes / 60);
+      r.pay = r2(r.hours * r.wage * factor);
+      r.online = r2(r.online);
+      r.cash = r2(r.cash);
+      r.tips = r2(r.online + r.cash);
+      r.total = r2(r.pay + r.tips);
+      r.perHour = r.hours > 0 ? r2(r.total / r.hours) : 0;
+      r.tipPerHour = r.hours > 0 ? r2(r.tips / r.hours) : 0;
+      r.cashCovered = !r.cashSet && !!freeUntil && r.date <= freeUntil;
+      return r;
+    });
+
+    var planned = ((portal && portal.shifts) || []).filter(function (s) {
+      return inM(s.date) && (!today || s.date >= today) && !(rows[s.date] && rows[s.date].minutes > 0);
+    }).map(function (s) {
+      return { date: s.date, start: s.start, hours: rH((Number(s.minutes) || 0) / 60), type: s.type, warehouse: s.warehouse };
+    });
+
+    var worked = 0, pay = 0, online = 0, cash = cashFree, plannedHours = 0;
+    list.forEach(function (r) { worked += r.hours; pay += r.pay; online += r.online; cash += r.cash; });
+    planned.forEach(function (s) { plannedHours += s.hours; });
+    worked = rH(worked); plannedHours = rH(plannedHours);
+    var tips = r2(online + cash);
+    var tipPerHour = worked > 0 ? tips / worked : 0;
+    var payPlanned = plannedHours * wage0 * factor;
+    var totalHours = rH(worked + plannedHours);
+    var last = null;
+    for (var i = list.length - 1; i >= 0; i--) { if (list[i].minutes > 0) { last = list[i]; break; } }
+
+    return {
+      rows: list,
+      planned: planned,
+      last: last,
+      worked: worked,
+      planned_h: plannedHours,
+      totalHours: totalHours,
+      pay: r2(pay),
+      online: r2(online),
+      cash: r2(cash),
+      cashFree: r2(cashFree),
+      tips: tips,
+      total: r2(pay + tips),
+      tipPerHour: r2(tipPerHour),
+      perHour: worked > 0 ? r2((pay + tips) / worked) : 0,
+      payMonth: r2(pay + payPlanned),
+      forecastCurrentTips: r2(pay + payPlanned + tips),
+      projectedTips: r2(tips + tipPerHour * plannedHours),
+      forecastProjected: r2(pay + payPlanned + tips + tipPerHour * plannedHours),
+      progress: totalHours > 0 ? worked / totalHours : 0,
+      status: tipStatus(portal, key)
+    };
+  }
+
   var api = {
     FIELDS: FIELDS,
     r2: r2,
@@ -175,7 +310,11 @@
     summary: summary,
     deltaToTarget: deltaToTarget,
     shiftDelta: shiftDelta,
-    isEmptyDelta: isEmptyDelta
+    isEmptyDelta: isEmptyDelta,
+    ymd: ymd,
+    portalHasMonth: portalHasMonth,
+    tipStatus: tipStatus,
+    portalMonth: portalMonth
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
