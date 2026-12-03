@@ -259,7 +259,7 @@ def fp_password_login(user: str, password: str) -> dict:
             raise AuthBroken('Das Portal verlangt ein Captcha – bitte einmal im Browser anmelden.')
         if re.search(r'two.factor|2fa|verification code|Bestätigungscode', page, re.I):
             raise AuthBroken('Das Portal verlangt eine Zwei-Faktor-Bestätigung – automatisch nicht möglich.')
-        raise AuthBroken('Anmeldung abgelehnt – E-Mail oder Passwort falsch?')
+        raise AuthBroken('Anmeldung abgelehnt – Mitarbeiter-ID oder Passwort falsch?')
     code = re.search(r'[?&]code=([^&#]+)', loc)
     st = re.search(r'[?&]state=([^&#]+)', loc)
     if not code or (st and urllib.parse.unquote(st.group(1)) != state):
@@ -568,7 +568,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/api/fp':
             user, pw = (body.get('user') or '').strip(), body.get('password') or ''
             if not user or not pw:
-                return self._send(400, {'error': 'E-Mail und Passwort eingeben.'})
+                return self._send(400, {'error': 'Mitarbeiter-ID und Passwort eingeben.'})
             try:
                 tok = fp_password_login(user, pw)
             except AuthBroken as e:
