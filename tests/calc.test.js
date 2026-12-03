@@ -101,6 +101,15 @@ assert.strictEqual(nov.online, 13);                  // manuelle Online-Werte we
 assert.strictEqual(nov.planned.length, 0);
 assert.strictEqual(nov.rows.find((r) => r.date === '2026-11-30').cashCovered, false); // hat eigenes Bar-TG
 assert.strictEqual(nov.rows.find((r) => r.date === '2026-11-25').cashCovered, true);   // Tag mit TG, vor dem Gesamt-Eintrag
+// Gesamt-Eintrag später auf Schichten verteilt: Korrektur hebt ihn auf
+const nov2 = C.portalMonth(portal, [
+  { kind: 'state', ts: '2026-11-27T10:46:00Z', d: { online: 45, cash: 46 } },
+  { kind: 'cash', ts: '2026-12-03T10:00:00Z', d: { cash: 40 }, meta: { day: '2026-11-25' } },
+  { kind: 'cash', ts: '2026-12-03T10:00:00Z', d: { cash: -46 }, meta: { fix: true } }
+], '2026-11', S, '2026-12-03');
+assert.strictEqual(nov2.cashFree, 0);
+assert.strictEqual(nov2.cash, 40);
+assert.strictEqual(nov2.rows.find((r) => r.date === '2026-11-30').cashCovered, false);
 assert.ok(C.portalHasMonth(portal, '2026-11') && !C.portalHasMonth(portal, '2026-10'));
 
 // Alle Schichten, Hochrechnung, CSV

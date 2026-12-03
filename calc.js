@@ -242,10 +242,12 @@
       } else if (c) {
         cashFree += c;
         // Ein Gesamt-Eintrag ohne Schicht deckt alle Schichten bis zu seinem Datum ab
-        var upto = e.ts ? ymd(new Date(e.ts)) : '';
+        // (Korrekturen mit negativem Betrag nicht)
+        var upto = c > 0 && e.ts ? ymd(new Date(e.ts)) : '';
         if (upto > freeUntil) freeUntil = upto;
       }
     });
+    if (r2(cashFree) <= 0) freeUntil = '';
 
     var list = Object.keys(rows).sort().map(function (k) {
       var r = rows[k];
