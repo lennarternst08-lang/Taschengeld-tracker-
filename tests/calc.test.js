@@ -103,4 +103,25 @@ assert.strictEqual(nov.rows.find((r) => r.date === '2026-11-30').cashCovered, fa
 assert.strictEqual(nov.rows.find((r) => r.date === '2026-11-25').cashCovered, true);   // Tag mit TG, vor dem Gesamt-Eintrag
 assert.ok(C.portalHasMonth(portal, '2026-11') && !C.portalHasMonth(portal, '2026-10'));
 
+// Alle Schichten, Hochrechnung, CSV
+portal.sheets = [{ date: '2026-12-01', start: '2026-12-01T15:58+01:00', end: '2026-12-01T21:27+01:00', driveMin: 199, otherMin: 123, pauseMin: 6, trips: 20, km: 0 }];
+const all = C.allShifts(portal, { '2026-12': { entries: [{ kind: 'cash', d: { cash: 6 }, meta: { day: '2026-12-01' } }] } }, S);
+assert.strictEqual(all.length, 2);
+const d1 = all.find((x) => x.date === '2026-12-01');
+assert.strictEqual(d1.weekday, 'Di');
+assert.strictEqual(d1.trips, 20);
+assert.strictEqual(d1.km, null);                     // 0 km = unbekannt
+assert.strictEqual(d1.tips, 15);
+const avg = C.avgTipPerHour(all);
+assert.ok(avg > 0);
+const dec2 = C.portalMonth(portal, [], '2026-12', S, '2026-12-02', 2);
+assert.strictEqual(dec2.planned[0].pay, 70);
+assert.strictEqual(dec2.planned[0].tipsEst, 10);
+assert.strictEqual(dec2.planned[0].totalEst, 80);
+const g = C.groupShifts(all, (x) => x.weekday);
+assert.strictEqual(g.Di.n, 1);
+const csv = C.toCSV(all).split('\n');
+assert.strictEqual(csv[0].split(',')[0], 'date');
+assert.strictEqual(csv.length, 3);
+
 console.log('Alle Tests bestanden ✓');

@@ -39,7 +39,7 @@ from datetime import datetime, timezone
 
 APP = 'TrinkgeldSync'
 PORT = 47811
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 
 # ---------- flaschenpost (öffentliche Werte aus dem Portal-Frontend) ----------
 FP_AUTH = 'https://fauth.flaschenpost.de'
@@ -54,6 +54,7 @@ READ_ONLY_PATHS = [
     re.compile(r'^/employee/\d+/working-days$'),
     re.compile(r'^/shift-planning/\d+/planned-for-employee$'),
     re.compile(r'^/employee/\d+/\d{1,2}/\d{4}/wage-worktime-details$'),
+    re.compile(r'^/daily-check-sheet/\d+/working-days$'),   # Tageskontrollblatt (nur lesen)
 ]
 
 # ---------- Firebase (dasselbe öffentliche Projekt wie die Webseite) ----------
@@ -68,6 +69,7 @@ DATA_DIR = os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), AP
 os.makedirs(DATA_DIR, exist_ok=True)
 SECRETS_FILE = os.path.join(DATA_DIR, 'secrets.bin')
 STATE_FILE = os.path.join(DATA_DIR, 'status.json')
+ARCHIVE_FILE = os.path.join(DATA_DIR, 'archiv.json')  # alle je gesehenen Schichten
 LOG_FILE = os.path.join(DATA_DIR, 'sync.log')
 
 log = logging.getLogger(APP)
@@ -249,11 +251,53 @@ def fp_password_login(user: str, password: str) -> dict:
                                  data=urllib.parse.urlencode(fields).encode(),
                                  headers={'Content-Type': 'application/x-www-form-urlencoded',
                                           'Referer': url, 'Origin': FP_AUTH})
-    try:
-        resp = opener.open(req, timeout=30)
-        loc, page = resp.headers.get('Location'), resp.read().decode('utf-8', 'replace')
-    except urllib.error.HTTPError as e:
-        loc, page = e.headers.get('Location'), e.read().decode('utf-8', 'replace')
+    def fetch(r):
+        try:
+            resp = opener.open(r, timeout=30)
+            return resp.status, resp.headers.get('Location'), resp.read().decode('utf-8', 'replace')
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers.get('Location'), e.read().decode('utf-8', 'replace')
+
+    def redact(u):
+        p = urllib.parse.urlsplit(u)
+        keys = sorted(set(re.findall(r'[?&#]([^=&#]+)=', u)))
+        return f'{p.netloc}{p.path} fragment={re.split(r'[?&]', p.fragment)[0][:40]} keys={keys}'
+
+    status_code, loc, page = fetch(req)
+    cur = FP_AUTH + '/oauth2/authorize'
+    # Zwischenschritte (z. B. Gerät merken, Zustimmung) folgen, bis es zum Portal zurückgeht
+    for _ in range(8):
+        if loc:
+            nxt = urllib.parse.urljoin(cur, loc)
+            log.info('Login-Weiterleitung %s -> %s', status_code, redact(nxt))
+            if urllib.parse.urlsplit(nxt).netloc == 'portal.flaschenpost.de':
+                loc = nxt
+                break
+            cur = nxt
+            status_code, loc, page = fetch(urllib.request.Request(nxt, headers={'Referer': url}))
+            continue
+        # Seite mit Formular, das sich selbst abschickt (z. B. OAuth-Rückgabe per POST)
+        fm = re.search(r'<form[^>]*action="([^"]+)"[^>]*>(.*?)</form>', page, re.S)
+        title = re.search(r'<title>([^<]*)', page)
+        log.info('Login-Seite %s: %s', status_code, (title.group(1).strip() if title else '?')[:80])
+        if fm and 'password' not in fm.group(2) and re.search(r'\.submit\(\)|onload', page):
+            act = urllib.parse.urljoin(cur, htmllib.unescape(fm.group(1)))
+            data = {}
+            for m in re.finditer(r'<input[^>]*>', fm.group(2)):
+                n = re.search(r'name="?([^"\s>]+)', m.group(0))
+                v = re.search(r'value="([^"]*)"', m.group(0))
+                if n:
+                    data[n.group(1)] = htmllib.unescape(v.group(1)) if v else ''
+            if 'code' in data and urllib.parse.urlsplit(act).netloc == 'portal.flaschenpost.de':
+                loc = act + '?' + urllib.parse.urlencode({'code': data['code'], 'state': data.get('state', '')})
+                break
+            cur = act
+            status_code, loc, page = fetch(urllib.request.Request(
+                act, data=urllib.parse.urlencode(data).encode(),
+                headers={'Content-Type': 'application/x-www-form-urlencoded', 'Referer': url}))
+            continue
+        loc = None
+        break
     if not loc:
         if 'captcha' in page.lower() and 'captcha_token" value=""' not in page:
             raise AuthBroken('Das Portal verlangt ein Captcha – bitte einmal im Browser anmelden.')
@@ -263,7 +307,8 @@ def fp_password_login(user: str, password: str) -> dict:
     code = re.search(r'[?&]code=([^&#]+)', loc)
     st = re.search(r'[?&]state=([^&#]+)', loc)
     if not code or (st and urllib.parse.unquote(st.group(1)) != state):
-        raise LoginError('Unerwartete Weiterleitung nach dem Login.')
+        log.warning('Unerwartetes Login-Ziel: %s', redact(loc))
+        raise LoginError('Unerwartete Weiterleitung nach dem Login (Details im Protokoll).')
     s, tok = http_json(FP_AUTH + '/oauth2/token', {
         'grant_type': 'authorization_code', 'code': urllib.parse.unquote(code.group(1)),
         'redirect_uri': FP_REDIRECT, 'client_id': FP_CLIENT_ID, 'code_verifier': verifier})
@@ -329,6 +374,11 @@ def fetch_portal(sec: dict) -> dict:
     tips = fp_get(f'/tip/{emp}', at) or {}
     days = fp_get(f'/employee/{emp}/working-days', at) or []
     shifts = fp_get(f'/shift-planning/{emp}/planned-for-employee', at) or []
+    try:
+        dcs = (fp_get(f'/daily-check-sheet/{emp}/working-days', at) or {}).get('workingDays') or {}
+    except Exception as e:
+        log.warning('Tageskontrollblatt nicht lesbar: %s', e)
+        dcs = {}
     n = datetime.now()
     try:
         wage = fp_get(f'/employee/{emp}/{n.month}/{n.year}/wage-worktime-details', at) or {}
@@ -356,8 +406,12 @@ def fetch_portal(sec: dict) -> dict:
             'minutes': int(s.get('grossDurationInMinutes') or 0),
             'type': s.get('shiftType'), 'started': bool(s.get('employeeStartedShift')),
             'warehouse': (s.get('warehouse') or {}).get('name'),
+            'id': s.get('shiftId'),
         })
     shift_list.sort(key=lambda s: s['start'] or s['date'])
+
+    sheet_list = summarize_sheets(dcs)
+    day_list, shift_list, tip_list, sheet_list = archive_merge(day_list, shift_list, tip_list, sheet_list)
 
     return {
         'fetchedAt': now_iso(),
@@ -372,7 +426,68 @@ def fetch_portal(sec: dict) -> dict:
         'days': day_list,
         'shifts': shift_list,
         'tips': tip_list,
+        'sheets': sheet_list,
     }
+
+
+def summarize_sheets(dcs: dict) -> list:
+    """Tageskontrollblatt -> pro Tag: Start, Ende, Lenkzeit, sonstige Zeit, Pausen, Fahrten, km."""
+    out = []
+    P = datetime.fromisoformat
+    for day, v in sorted((dcs or {}).items()):
+        recs = [r for r in (v or {}).get('timeRecords') or [] if r.get('startTime') and r.get('endTime')]
+        kind = lambda r: ((r.get('timeRecordType') or {}).get('id') or '')
+        work = [r for r in recs if kind(r) != 'PauseTime']
+        if not work:
+            continue
+        try:
+            st = min(P(r['startTime']) for r in work)
+            en = max(P(r['endTime']) for r in work)
+            mins = lambda rs: int(round(sum((P(r['endTime']) - P(r['startTime'])).total_seconds() for r in rs) / 60))
+            drive = [r for r in work if kind(r) == 'DrivingTime']
+            pause = [r for r in recs if kind(r) == 'PauseTime' and P(r['startTime']) >= st and P(r['endTime']) <= en]
+            km = sum((r.get('mileageEnd') or 0) - (r.get('mileageStart') or 0) for r in drive
+                     if r.get('mileageStart') and r.get('mileageEnd') and r['mileageEnd'] >= r['mileageStart'])
+        except Exception:
+            continue
+        out.append({
+            'date': day[:10],
+            'start': st.isoformat(timespec='minutes'), 'end': en.isoformat(timespec='minutes'),
+            'driveMin': mins(drive), 'otherMin': mins(work) - mins(drive), 'pauseMin': mins(pause),
+            'trips': len(drive), 'km': int(km), 'confirmed': bool((v or {}).get('isConfirmed')),
+        })
+    return out
+
+
+def archive_merge(days, shifts, tips, sheets):
+    """Neue Portal-Daten mit dem lokalen Archiv zusammenführen, damit alte Schichten
+    erhalten bleiben, auch wenn das Portal sie irgendwann nicht mehr anzeigt."""
+    try:
+        with open(ARCHIVE_FILE, encoding='utf-8') as f:
+            a = json.load(f)
+    except Exception:
+        a = {}
+    def by_date(old, new):
+        m = {x['date']: x for x in old or []}
+        m.update({x['date']: x for x in new})
+        return [m[k] for k in sorted(m)]
+    days = by_date(a.get('days'), days)
+    sheets = by_date(a.get('sheets'), sheets)
+    # Trinkgeld: für Tage, die das Portal liefert, gilt der neue Stand, sonst das Archiv
+    new_dates = {t['date'] for t in tips}
+    tips = sorted([t for t in a.get('tips') or [] if t['date'] not in new_dates] + tips, key=lambda t: t['date'])
+    # Geplante Schichten: alle je gesehenen behalten (für Plan-vs-Ist)
+    m = {(x.get('id') or x['date'] + (x.get('start') or '')): x for x in a.get('shifts') or []}
+    m.update({(x.get('id') or x['date'] + (x.get('start') or '')): x for x in shifts})
+    shifts = sorted(m.values(), key=lambda x: x.get('start') or x['date'])
+    try:
+        tmp = ARCHIVE_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump({'days': days, 'shifts': shifts, 'tips': tips, 'sheets': sheets}, f, ensure_ascii=False)
+        os.replace(tmp, ARCHIVE_FILE)
+    except Exception:
+        log.exception('Archiv konnte nicht gespeichert werden')
+    return days, shifts, tips, sheets
 
 
 # =====================================================================

@@ -11,7 +11,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=202612021500">
+  <link rel="stylesheet" href="styles.css?v=202612041200">
 </head>
 <body>
   <header class="top">
@@ -25,8 +25,12 @@
       <span class="acct-ico" id="accountIco">☁</span><span class="adot" aria-hidden="true"></span>
     </button>
   </header>
+  <div class="tabs" role="tablist" id="tabs" hidden>
+    <button role="tab" data-tab="overview" aria-selected="true">Übersicht</button>
+    <button role="tab" data-tab="analysis" aria-selected="false">Analyse</button>
+  </div>
 
-  <main>
+  <main id="viewOverview">
     <!-- Ohne Portal-Daten: Hinweis -->
     <section class="card intro" id="intro" hidden>
       <h2>Automatisch statt abtippen</h2>
@@ -130,6 +134,59 @@
 
     <p class="foot muted tiny" id="footNote">Daten bleiben lokal auf diesem Gerät gespeichert.</p>
   </main>
+
+
+  <main id="viewAnalysis" hidden>
+    <section class="card">
+      <div class="eyebrow"><span>Alle Schichten</span><span id="anRange"></span></div>
+      <div class="tiles six">
+        <div class="tile"><small>Schichten</small><b id="anN">0</b></div>
+        <div class="tile"><small>Stunden</small><b id="anHours">0 h</b></div>
+        <div class="tile"><small>Ø Länge</small><b id="anLen">0 h</b></div>
+        <div class="tile accent"><small>Ø TG / Std.</small><b id="anTph">0 €</b></div>
+        <div class="tile"><small>Ø gesamt / Std.</small><b id="anEph">0 €</b></div>
+        <div class="tile"><small>Kilometer</small><b id="anKm">0</b></div>
+      </div>
+      <p class="tiny muted" id="anNote"></p>
+    </section>
+
+    <section class="card">
+      <div class="row-head"><h2>Trinkgeld pro Stunde nach Wochentag</h2></div>
+      <div class="chart" id="chWeekday"></div>
+    </section>
+
+    <section class="card">
+      <div class="row-head"><h2>Trinkgeld pro Stunde nach Schichtbeginn</h2></div>
+      <div class="chart" id="chStart"></div>
+    </section>
+
+    <section class="card">
+      <div class="row-head"><h2>Wann du arbeitest</h2><span class="tiny muted">Stunden je Uhrzeit</span></div>
+      <div class="chart dense" id="chClock"></div>
+    </section>
+
+    <section class="card">
+      <div class="row-head"><h2>Trinkgeld pro Stunde je Schicht</h2></div>
+      <div class="chart dense" id="chTimeline"></div>
+    </section>
+
+    <section class="card">
+      <div class="row-head"><h2>Alle Schichten</h2><span class="tiny muted">Tabelle</span></div>
+      <div class="table-wrap"><table class="data" id="anTable"></table></div>
+    </section>
+
+    <section class="card">
+      <div class="row-head"><h2>Export für KI-Analyse</h2></div>
+      <p class="tiny muted">Jede Schicht mit Datum, Wochentag, Uhrzeiten, Länge, Lenkzeit, Fahrten, km, Lohn und Trinkgeld. Einfach in Claude oder eine andere KI einfügen bzw. hochladen.</p>
+      <div class="grid2">
+        <button type="button" class="btn primary" id="exAi">Für KI kopieren</button>
+        <button type="button" class="btn" id="exCsv">CSV herunterladen</button>
+        <button type="button" class="btn" id="exJson">JSON herunterladen</button>
+      </div>
+    </section>
+  </main>
+
+  <div class="ctip" id="ctip" role="tooltip" hidden></div>
 
   <!-- Aktionen -->
   <nav class="actions" id="actionsAuto">
@@ -259,8 +316,8 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="calc.js?v=202612021500"></script>
-  <script src="app.js?v=202612021500"></script>
-  <script type="module" src="sync.js?v=202612021500"></script>
+  <script src="calc.js?v=202612041200"></script>
+  <script src="app.js?v=202612041200"></script>
+  <script type="module" src="sync.js?v=202612041200"></script>
 </body>
 </html>

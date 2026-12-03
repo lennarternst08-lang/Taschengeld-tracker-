@@ -133,8 +133,16 @@
     return !!p && (C.portalHasMonth(p, key) || key >= firstPortalMonth(p));
   }
 
+  // Ø Trinkgeld/Std. über ALLE bisherigen Schichten – Grundlage für Hochrechnungen
+  var avgCache = null;
+  function shiftsAll() { return C.allShifts(portal(), store.months, store.settings); }
+  function avgAll() {
+    if (avgCache == null) avgCache = C.avgTipPerHour(shiftsAll());
+    return avgCache;
+  }
+
   function viewOf(key) {
-    return C.portalMonth(portal(), entries(key), key, store.settings, today());
+    return C.portalMonth(portal(), entries(key), key, store.settings, today(), avgAll());
   }
 
   /** Letzte gearbeitete Schicht überhaupt (für die Karte oben) */
@@ -155,9 +163,10 @@
   function setText(id, v) { $(id).textContent = v; }
 
   function render() {
+    avgCache = null;
     var d = new Date(currentKey + '-01T12:00:00');
     var nowKey = monthKey(new Date());
-    setText('monthLabel', monthFmt.format(d));
+    setText('monthLabel', activeTab === 'analysis' ? 'Analyse' : monthFmt.format(d));
     var auto = usePortal(currentKey);
     var p = portal();
 
@@ -173,6 +182,11 @@
       s = viewOf(currentKey);
       s.planned_list = s.planned;
       s.planned = s.planned_h;
+      // Hochrechnung mit dem Ø aller Schichten (stabiler als nur dieser Monat)
+      var avg = avgAll();
+      s.projectedTips = C.r2(s.tips + avg * s.planned_h);
+      s.forecastProjected = C.r2(s.payMonth + s.projectedTips);
+      s.avgUsed = avg;
     } else {
       s = C.summary(entries(), store.settings);
       s.pay = s.payNow;
@@ -200,9 +214,9 @@
     setText('payMonth', eur.format(s.payMonth));
     setText('forecastCurrentTips', eur.format(s.forecastCurrentTips));
     setText('forecastProjected', eur.format(s.forecastProjected));
-    setText('projHint', s.worked > 0
-      ? 'Ø ' + eur.format(s.tipPerHour) + '/h auch für die geplanten ' + fmtH(plannedH)
-      : 'noch keine Stunden für Ø');
+    setText('projHint', s.avgUsed != null
+      ? 'Ø ' + eur.format(s.avgUsed) + '/h (alle Schichten) × ' + fmtH(plannedH) + ' geplant'
+      : (s.worked > 0 ? 'Ø ' + eur.format(s.tipPerHour) + '/h auch für die geplanten ' + fmtH(plannedH) : 'noch keine Stunden für Ø'));
     $('forecastCard').hidden = !(plannedH > 0 || isNow);
 
     renderLast(auto);
@@ -211,6 +225,8 @@
       renderTips(s.status, C.tipStatus(p));
     }
     renderLog(entries());
+    $('tabs').hidden = !auto && !p;
+    if (activeTab === 'analysis') renderAnalysis();
   }
 
   function renderSyncPill() {
@@ -258,6 +274,7 @@
       var li = document.createElement('li');
       var dd = dayDate(r.date);
       var parts = [];
+      if (r.sheet) parts.push('<span>' + C.hhmm(r.sheet.start) + '–' + C.hhmm(r.sheet.end) + '</span>');
       if (r.online) parts.push('<span class="on">online ' + eur0(r.online) + '</span>');
       if (r.cashSet) parts.push('<span class="cash">bar ' + eur0(r.cash) + '</span>');
       else if (r.minutes > 0 && !r.cashCovered) parts.push('<span class="need">Bar-TG fehlt</span>');
@@ -290,7 +307,8 @@
           '<div class="day"><small>' + wdFmt.format(dd) + '</small><b>' + dd.getDate() + '</b></div>' +
           '<div class="mid"><b>' + (st ? timeFmt.format(st) + '–' + timeFmt.format(en) : fmtH(s.hours)) + '</b>' +
           '<div class="tiny">' + fmtH(s.hours) + (s.type ? ' · ' + (s.type === 'Fix' ? 'fest' : 'flexibel') : '') + '</div></div>' +
-          '<div class="sum">≈ ' + eur0(s.hours * store.settings.wage) + '</div>';
+          '<div class="sum">≈ ' + Math.round(s.totalEst) + ' €' +
+          '<span class="est">' + Math.round(s.pay) + ' € Lohn + ~' + Math.round(s.tipsEst || 0) + ' € TG</span></div>';
         ul.appendChild(li);
       });
     }
@@ -626,6 +644,214 @@
   $('toggleLog').addEventListener('click', function () { logExpanded = !logExpanded; render(); });
   $('syncPill').addEventListener('click', function () { openSheet('sheetSettings'); });
   $('manualBtn').addEventListener('click', function () { $('sheetSettings').close(); openSheet('sheetState'); });
+
+  /* ---------- Analyse-Tab ---------- */
+
+  var activeTab = 'overview';
+  function setTab(t) {
+    activeTab = t;
+    document.querySelectorAll('#tabs [data-tab]').forEach(function (b) {
+      b.setAttribute('aria-selected', String(b.dataset.tab === t));
+    });
+    $('viewOverview').hidden = t !== 'overview';
+    $('viewAnalysis').hidden = t !== 'analysis';
+    $('prevMonth').style.visibility = $('nextMonth').style.visibility = t === 'overview' ? '' : 'hidden';
+    $('actionsAuto').style.display = t === 'overview' ? '' : 'none';
+    if (t === 'analysis') { setText('monthLabel', 'Analyse'); renderAnalysis(); } else render();
+    window.scrollTo(0, 0);
+  }
+  document.querySelectorAll('#tabs [data-tab]').forEach(function (b) {
+    b.addEventListener('click', function () { setTab(b.dataset.tab); });
+  });
+
+  // Tooltip für Diagramme (Maus & Antippen)
+  var tipEl = $('ctip');
+  function showTip(ev, html) {
+    tipEl.innerHTML = html;
+    tipEl.hidden = false;
+    var x = (ev.touches ? ev.touches[0].clientX : ev.clientX), y = (ev.touches ? ev.touches[0].clientY : ev.clientY);
+    var w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+    tipEl.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, x - w / 2)) + 'px';
+    tipEl.style.top = Math.max(8, y - h - 14) + 'px';
+  }
+  function hideTip() { tipEl.hidden = true; }
+  document.addEventListener('scroll', hideTip, { passive: true });
+
+  /**
+   * Balkendiagramm (eine Datenreihe). items: [{ label, value, n, tip }]
+   * Beschriftet wird nur der höchste Balken; Details per Tooltip.
+   */
+  function barChart(el, items, fmt) {
+    el.textContent = '';
+    var max = 0, top = -1;
+    items.forEach(function (it, i) { if (it.value > max) { max = it.value; top = i; } });
+    items.forEach(function (it, i) {
+      var col = document.createElement('div');
+      col.className = 'col';
+      var bar = document.createElement('div');
+      bar.className = 'bar' + (it.value == null ? ' empty' : '') + (i === top && max > 0 ? ' top' : '');
+      bar.style.height = (it.value == null || max <= 0 ? 2 : Math.max(2, it.value / max * 100)) + '%';
+      if (i === top && max > 0) {
+        var v = document.createElement('div');
+        v.className = 'val';
+        v.textContent = fmt(it.value);
+        v.style.bottom = bar.style.height;
+        col.appendChild(v);
+      }
+      col.appendChild(bar);
+      var lab = document.createElement('div'); lab.className = 'lab'; lab.textContent = it.label;
+      col.appendChild(lab);
+      if (it.n != null) { var n = document.createElement('div'); n.className = 'n'; n.textContent = it.n ? it.n + '×' : ''; col.appendChild(n); }
+      var html = it.tip || ('<b>' + it.label + '</b>: ' + (it.value == null ? 'keine Daten' : fmt(it.value)));
+      col.addEventListener('mousemove', function (ev) { showTip(ev, html); });
+      col.addEventListener('mouseleave', hideTip);
+      col.addEventListener('touchstart', function (ev) { showTip(ev, html); }, { passive: true });
+      el.appendChild(col);
+    });
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', items.map(function (it) { return it.label + ' ' + (it.value == null ? '–' : fmt(it.value)); }).join(', '));
+  }
+
+  function groupTip(label, g) {
+    return '<b>' + label + '</b><br>' + g.n + ' Schicht' + (g.n === 1 ? '' : 'en') + ' · ' + fmtH(g.hours) +
+      '<br>TG ' + eur.format(g.tips) + ' → <b>' + eur.format(g.tipPerHour) + '/h</b><br>gesamt ' + eur.format(g.totalPerHour) + '/h';
+  }
+
+  function renderAnalysis() {
+    var all = shiftsAll();
+    var hours = 0, km = 0, tips = 0, total = 0, kmKnown = 0, noCash = 0;
+    all.forEach(function (x) {
+      hours += x.hours; tips += x.tips; total += x.total;
+      if (x.km) { km += x.km; kmKnown++; }
+      if (!x.cashKnown) noCash++;
+    });
+    setText('anN', String(all.length));
+    setText('anHours', fmtH(C.rH(hours)));
+    setText('anLen', all.length ? fmtH(C.rH(hours / all.length)) : '–');
+    setText('anTph', eur.format(hours ? tips / hours : 0));
+    setText('anEph', eur.format(hours ? total / hours : 0));
+    setText('anKm', kmKnown ? num.format(km) : '–');
+    setText('anRange', all.length ? dayFmt.format(dayDate(all[0].date)) + ' – ' + dayFmt.format(dayDate(all[all.length - 1].date)) : '');
+    var notes = [];
+    if (all.length < 10) notes.push('Noch wenige Schichten – die Muster werden mit jeder Schicht verlässlicher.');
+    if (noCash) notes.push(noCash + ' Schicht' + (noCash === 1 ? '' : 'en') + ' ohne eingetragenes Bar-TG (zählen nur mit Online-TG).');
+    setText('anNote', notes.join(' '));
+
+    // Wochentage
+    var gw = C.groupShifts(all, function (x) { return x.weekdayIdx; });
+    var WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+    barChart($('chWeekday'), WD.map(function (w, i) {
+      var g = gw[i];
+      return { label: w, value: g ? g.tipPerHour : null, n: g ? g.n : 0, tip: g ? groupTip(w, g) : '<b>' + w + '</b>: noch keine Schicht' };
+    }), function (v) { return eur.format(v); });
+
+    // Schichtbeginn in Blöcken
+    var BL = [[0, 12, 'vor 12'], [12, 14, '12–14'], [14, 16, '14–16'], [16, 18, '16–18'], [18, 24, 'ab 18']];
+    var gs = C.groupShifts(all, function (x) {
+      if (x.startHour == null) return null;
+      for (var i = 0; i < BL.length; i++) if (x.startHour >= BL[i][0] && x.startHour < BL[i][1]) return i;
+      return null;
+    });
+    barChart($('chStart'), BL.map(function (b, i) {
+      var g = gs[i];
+      return { label: b[2], value: g ? g.tipPerHour : null, n: g ? g.n : 0, tip: g ? groupTip('Beginn ' + b[2] + ' Uhr', g) : '<b>' + b[2] + '</b>: noch keine Schicht' };
+    }), function (v) { return eur.format(v); });
+
+    // Uhrzeiten: gearbeitete Stunden je Uhrzeit (aus Start/Ende)
+    var clock = {};
+    all.forEach(function (x) {
+      if (!x.startIso || !x.endIso) return;
+      var a = new Date(x.startIso).getTime(), b = new Date(x.endIso).getTime();
+      for (var t = a; t < b; t += 15 * 60000) {
+        var hh = new Date(t).getHours();
+        clock[hh] = (clock[hh] || 0) + Math.min(15, (b - t) / 60000) / 60;
+      }
+    });
+    var hs = Object.keys(clock).map(Number);
+    var h0 = hs.length ? Math.min.apply(null, hs.concat([10])) : 10, h1 = hs.length ? Math.max.apply(null, hs.concat([22])) : 22;
+    var items = [];
+    for (var hh = h0; hh <= h1; hh++) {
+      items.push({ label: hh % 2 === 0 ? String(hh) : '', value: clock[hh] ? C.rH(clock[hh]) : null,
+        tip: '<b>' + hh + ':00–' + (hh + 1) + ':00</b><br>' + (clock[hh] ? fmtH(C.rH(clock[hh])) + ' gearbeitet' : 'nie gearbeitet') });
+    }
+    barChart($('chClock'), items, function (v) { return fmtH(v); });
+
+    // Verlauf je Schicht
+    barChart($('chTimeline'), all.slice(-30).map(function (x) {
+      return { label: String(dayDate(x.date).getDate()), value: x.tipPerHour,
+        tip: '<b>' + x.weekday + ' ' + dayFmt.format(dayDate(x.date)) + '</b>' + (x.start ? ' · ' + x.start + '–' + x.end : '') +
+          '<br>' + fmtH(x.hours) + ' · TG ' + eur.format(x.tips) + ' (online ' + eur0(x.tipOnline) + ', bar ' + (x.cashKnown ? eur0(x.tipCash) : '?') + ')' +
+          '<br><b>' + eur.format(x.tipPerHour) + '/h TG</b> · ' + eur.format(x.totalPerHour) + '/h gesamt' +
+          (x.trips != null ? '<br>' + x.trips + ' Fahrten' + (x.km ? ' · ' + x.km + ' km' : '') : '') };
+    }), function (v) { return eur.format(v); });
+
+    // Tabelle
+    var cols = [['Datum', function (x) { return x.weekday + ' ' + dayFmt.format(dayDate(x.date)).replace(/^\w+\.,?\s*/, ''); }],
+      ['Zeit', function (x) { return x.start ? x.start + '–' + x.end : '–'; }],
+      ['Std.', function (x) { return C.fmtHM(x.hours); }],
+      ['Fahrten', function (x) { return x.trips != null ? x.trips : '–'; }],
+      ['km', function (x) { return x.km || '–'; }],
+      ['Online', function (x) { return eur0(x.tipOnline); }],
+      ['Bar', function (x) { return x.cashKnown ? eur0(x.tipCash) : '?'; }],
+      ['TG/h', function (x) { return eur.format(x.tipPerHour); }],
+      ['Gesamt', function (x) { return eur.format(x.total); }]];
+    var tb = $('anTable');
+    tb.innerHTML = '<thead><tr>' + cols.map(function (c) { return '<th>' + c[0] + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      all.slice().reverse().map(function (x) {
+        return '<tr>' + cols.map(function (c) { return '<td>' + c[1](x) + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</tbody>';
+  }
+
+  /* ---------- Export für KI ---------- */
+
+  function download(name, text, type) {
+    var blob = new Blob([text], { type: type });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  var COL_HELP = 'date=Datum, weekday=Wochentag, start/end=tatsächlicher Beginn/Ende (Tageskontrollblatt), ' +
+    'plannedStart/plannedMinutes/shiftType=Schichtplan (Fix=fest, Flex=flexibel), workMinutes=bezahlte Arbeitszeit, ' +
+    'driveMinutes=Lenkzeit, otherMinutes=sonstige Arbeitszeit (Laden, Übergabe), pauseMinutes=Pausen, trips=Fahrtabschnitte, km=gefahrene km (leer=unbekannt), ' +
+    'pay=Lohn €, tipOnline=Online-Trinkgeld €, tipCash=Bar-Trinkgeld € (cashKnown=false: nicht eingetragen), tips=TG gesamt €, ' +
+    'total=Lohn+TG €, tipPerHour/totalPerHour=€ pro Arbeitsstunde';
+
+  function exportPayload() {
+    var all = shiftsAll();
+    return {
+      beschreibung: 'Schichten als Lieferfahrer (Getränkelieferdienst). Ziel: herausfinden, an welchen Tagen/Uhrzeiten/Schichtlängen das meiste Trinkgeld pro Stunde verdient wird.',
+      stundenlohn: store.settings.wage,
+      exportiertAm: new Date().toISOString(),
+      spalten: COL_HELP,
+      trinkgeldStatus: C.tipStatus(portal()),
+      geplant: (portal() && portal().shifts || []).filter(function (x) { return x.date >= today(); })
+        .map(function (x) { return { date: x.date, start: C.hhmm(x.start), minutes: x.minutes, type: x.type }; }),
+      schichten: all
+    };
+  }
+  $('exCsv').addEventListener('click', function () {
+    download('schichten-' + today() + '.csv', C.toCSV(shiftsAll()), 'text/csv;charset=utf-8');
+  });
+  $('exJson').addEventListener('click', function () {
+    download('schichten-' + today() + '.json', JSON.stringify(exportPayload(), null, 2), 'application/json');
+  });
+  $('exAi').addEventListener('click', function () {
+    var pl = exportPayload();
+    var text = 'Analysiere meine Schichten als Lieferfahrer. Wann (Wochentag, Uhrzeit, Schichtlänge, fest/flexibel) verdiene ich das meiste Trinkgeld pro Stunde? ' +
+      'Welche Schichten sollte ich bevorzugt nehmen? Achte auf die geringe Datenmenge und nenne Unsicherheiten.\n\n' +
+      'Stundenlohn: ' + pl.stundenlohn + ' €\nSpalten: ' + COL_HELP + '\n\n' +
+      'Geplante Schichten: ' + pl.geplant.map(function (g) { return g.date + ' ' + g.start + ' (' + g.minutes + ' min, ' + g.type + ')'; }).join('; ') +
+      '\n\nCSV:\n' + C.toCSV(pl.schichten);
+    var done = function () { toast('Kopiert – jetzt in Claude einfügen'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { download('schichten-ki-' + today() + '.txt', text, 'text/plain;charset=utf-8'); });
+    } else {
+      download('schichten-ki-' + today() + '.txt', text, 'text/plain;charset=utf-8');
+    }
+  });
 
   /* ---------- Export / Import / Automatik ---------- */
 

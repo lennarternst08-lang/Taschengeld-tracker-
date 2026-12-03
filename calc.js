@@ -201,7 +201,7 @@
    * Monatsansicht aus Portal-Daten + manuellen Bar-TG-Einträgen.
    * today: 'YYYY-MM-DD' (für geplante Schichten)
    */
-  function portalMonth(portal, entries, key, settings, today) {
+  function portalMonth(portal, entries, key, settings, today, avgTipPerHour) {
     var wage0 = Number(settings && settings.wage) || Number(portal && portal.hourlyWage) || 0;
     var factor = 1 - (Number(settings && settings.deductionPct) || 0) / 100;
     var inM = function (date) { return String(date).slice(0, 7) === key; };
@@ -224,6 +224,9 @@
       r.onlineStatus[t.status] = r2((r.onlineStatus[t.status] || 0) + (Number(t.amount) || 0));
     });
 
+    var sheetsByDate = {}, planByDate = {};
+    ((portal && portal.sheets) || []).forEach(function (x) { sheetsByDate[x.date] = x; });
+    ((portal && portal.shifts) || []).forEach(function (x) { if (!planByDate[x.date]) planByDate[x.date] = x; });
     var cashFree = 0, freeUntil = '';
     (entries || []).forEach(function (e) {
       var c = Number(e.d && e.d.cash) || 0;
@@ -255,13 +258,19 @@
       r.perHour = r.hours > 0 ? r2(r.total / r.hours) : 0;
       r.tipPerHour = r.hours > 0 ? r2(r.tips / r.hours) : 0;
       r.cashCovered = !r.cashSet && !!freeUntil && r.date <= freeUntil;
+      r.sheet = sheetsByDate[r.date] || null;
+      r.plan = planByDate[r.date] || null;
       return r;
     });
 
     var planned = ((portal && portal.shifts) || []).filter(function (s) {
       return inM(s.date) && (!today || s.date >= today) && !(rows[s.date] && rows[s.date].minutes > 0);
     }).map(function (s) {
-      return { date: s.date, start: s.start, hours: rH((Number(s.minutes) || 0) / 60), type: s.type, warehouse: s.warehouse };
+      var h = rH((Number(s.minutes) || 0) / 60);
+      var pay = r2(h * wage0 * factor);
+      var est = avgTipPerHour != null ? r2(h * avgTipPerHour) : null;
+      return { date: s.date, start: s.start, hours: h, type: s.type, warehouse: s.warehouse,
+               pay: pay, tipsEst: est, totalEst: est != null ? r2(pay + est) : pay };
     });
 
     var worked = 0, pay = 0, online = 0, cash = cashFree, plannedHours = 0;
@@ -299,6 +308,100 @@
     };
   }
 
+
+  /* ---------- Alle Schichten (Analyse & Export) ---------- */
+
+  function hhmm(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  /** Alle gearbeiteten Schichten über alle Monate, mit allen Details */
+  function allShifts(portal, months, settings) {
+    if (!portal) return [];
+    var keys = {};
+    [].concat(portal.days || [], portal.tips || []).forEach(function (x) { keys[String(x.date).slice(0, 7)] = 1; });
+    var out = [];
+    Object.keys(keys).sort().forEach(function (k) {
+      var m = months && months[k];
+      portalMonth(portal, m ? m.entries : [], k, settings, null).rows.forEach(function (r) {
+        if (!(r.minutes > 0)) return;
+        var sh = r.sheet, pl = r.plan;
+        var d = new Date(r.date + 'T12:00:00');
+        var startIso = sh ? sh.start : (pl ? pl.start : null);
+        out.push({
+          date: r.date,
+          weekday: ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][d.getDay()],
+          weekdayIdx: (d.getDay() + 6) % 7,               // Mo = 0
+          start: hhmm(startIso),
+          end: sh ? hhmm(sh.end) : (pl && pl.start ? hhmm(new Date(new Date(pl.start).getTime() + pl.minutes * 60000).toISOString()) : ''),
+          startHour: startIso ? new Date(startIso).getHours() + new Date(startIso).getMinutes() / 60 : null,
+          startIso: startIso, endIso: sh ? sh.end : null,
+          plannedStart: pl ? hhmm(pl.start) : '',
+          plannedMinutes: pl ? pl.minutes : null,
+          shiftType: pl ? pl.type || '' : '',
+          workMinutes: r.minutes,
+          hours: r.hours,
+          driveMinutes: sh ? sh.driveMin : null,
+          otherMinutes: sh ? sh.otherMin : null,
+          pauseMinutes: sh ? sh.pauseMin : null,
+          trips: sh ? sh.trips : null,
+          km: sh && sh.km ? sh.km : null,
+          pay: r.pay,
+          tipOnline: r.online,
+          tipCash: r.cash,
+          cashKnown: r.cashSet,
+          tips: r.tips,
+          total: r.total,
+          tipPerHour: r.tipPerHour,
+          totalPerHour: r.perHour
+        });
+      });
+    });
+    return out;
+  }
+
+  /** Ø Trinkgeld pro Stunde über alle Schichten (nur Schichten mit bekanntem Bar-TG zählen voll) */
+  function avgTipPerHour(shifts) {
+    var t = 0, h = 0;
+    (shifts || []).forEach(function (s) { t += s.tips; h += s.hours; });
+    return h > 0 ? r2(t / h) : 0;
+  }
+
+  /** Gruppieren: key(s) -> { key, n, hours, tips, total, tipPerHour, totalPerHour } */
+  function groupShifts(shifts, keyFn) {
+    var g = {};
+    (shifts || []).forEach(function (s) {
+      var k = keyFn(s);
+      if (k == null) return;
+      if (!g[k]) g[k] = { key: k, n: 0, hours: 0, tips: 0, total: 0 };
+      g[k].n++; g[k].hours += s.hours; g[k].tips += s.tips; g[k].total += s.total;
+    });
+    Object.keys(g).forEach(function (k) {
+      var x = g[k];
+      x.hours = rH(x.hours); x.tips = r2(x.tips); x.total = r2(x.total);
+      x.tipPerHour = x.hours > 0 ? r2(x.tips / x.hours) : 0;
+      x.totalPerHour = x.hours > 0 ? r2(x.total / x.hours) : 0;
+    });
+    return g;
+  }
+
+  var CSV_COLS = ['date', 'weekday', 'start', 'end', 'plannedStart', 'plannedMinutes', 'shiftType', 'workMinutes',
+    'driveMinutes', 'otherMinutes', 'pauseMinutes', 'trips', 'km', 'pay', 'tipOnline', 'tipCash', 'cashKnown',
+    'tips', 'total', 'tipPerHour', 'totalPerHour'];
+
+  function toCSV(shifts) {
+    var esc = function (v) {
+      if (v == null) return '';
+      var s = String(v);
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    return [CSV_COLS.join(',')].concat((shifts || []).map(function (s) {
+      return CSV_COLS.map(function (c) { return esc(s[c]); }).join(',');
+    })).join('\n');
+  }
+
   var api = {
     FIELDS: FIELDS,
     r2: r2,
@@ -314,7 +417,13 @@
     ymd: ymd,
     portalHasMonth: portalHasMonth,
     tipStatus: tipStatus,
-    portalMonth: portalMonth
+    portalMonth: portalMonth,
+    hhmm: hhmm,
+    allShifts: allShifts,
+    avgTipPerHour: avgTipPerHour,
+    groupShifts: groupShifts,
+    CSV_COLS: CSV_COLS,
+    toCSV: toCSV
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
