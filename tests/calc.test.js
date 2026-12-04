@@ -112,6 +112,17 @@ assert.strictEqual(nov2.cash, 40);
 assert.strictEqual(nov2.rows.find((r) => r.date === '2026-11-30').cashCovered, false);
 assert.ok(C.portalHasMonth(portal, '2026-11') && !C.portalHasMonth(portal, '2026-10'));
 
+// Online-TG am Bestelltag ohne Schicht -> nächste Schicht (auch über Monatsgrenze)
+const pTip = { days: [{ date: '2026-11-30', minutes: 200 }, { date: '2026-12-04', minutes: 290 }],
+  tips: [{ date: '2026-12-03', amount: 11, status: 'reserved' }, { date: '2026-11-29', amount: 2, status: 'reserved' },
+         { date: '2026-11-30', amount: 5, status: 'reserved' }, { date: '2026-12-20', amount: 1, status: 'reserved' }] };
+const decT = C.portalMonth(pTip, [], '2026-12', S, '2026-12-04');
+assert.strictEqual(decT.rows.find((r) => r.date === '2026-12-04').online, 11);
+assert.strictEqual(decT.rows.find((r) => r.date === '2026-12-20').online, 1); // keine Schicht in Reichweite: bleibt
+assert.ok(!decT.rows.find((r) => r.date === '2026-12-03'));
+const novT = C.portalMonth(pTip, [], '2026-11', S, '2026-12-04');
+assert.strictEqual(novT.rows.find((r) => r.date === '2026-11-30').online, 7);
+
 // Alle Schichten, Hochrechnung, CSV
 portal.sheets = [{ date: '2026-12-01', start: '2026-12-01T15:58+01:00', end: '2026-12-01T21:27+01:00', driveMin: 199, otherMin: 123, pauseMin: 6, trips: 20, km: 0 }];
 const all = C.allShifts(portal, { '2026-12': { entries: [{ kind: 'cash', d: { cash: 6 }, meta: { day: '2026-12-01' } }] } }, S);

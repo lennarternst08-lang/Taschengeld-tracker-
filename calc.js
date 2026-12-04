@@ -185,6 +185,25 @@
     return (portal.days || []).some(inM) || (portal.tips || []).some(inM) || (portal.shifts || []).some(inM);
   }
 
+  /**
+   * Das Portal datiert Online-TG auf den Bestelltag. Bestellt jemand abends für
+   * den nächsten Tag, steht das TG an einem Tag ohne Schicht. Solche Beträge
+   * gehören zur nächsten gearbeiteten Schicht (höchstens 3 Tage später).
+   */
+  function tipDay(portal, date) {
+    var worked = {};
+    ((portal && portal.days) || []).forEach(function (d) { if (Number(d.minutes) > 0) worked[d.date] = 1; });
+    ((portal && portal.sheets) || []).forEach(function (x) { worked[x.date] = 1; });
+    if (worked[date]) return date;
+    var d = new Date(date + 'T12:00:00');
+    if (isNaN(d)) return date;
+    for (var i = 1; i <= 3; i++) {
+      d.setDate(d.getDate() + 1);
+      if (worked[ymd(d)]) return ymd(d);
+    }
+    return date;
+  }
+
   /** Online-TG nach Status über alle Zeiten (wie im Portal angezeigt) */
   function tipStatus(portal, key) {
     var o = { paid: 0, ready: 0, reserved: 0, sum: 0 };
@@ -218,8 +237,9 @@
       if (Number(d.wage)) r.wage = Number(d.wage);
     });
     ((portal && portal.tips) || []).forEach(function (t) {
-      if (!inM(t.date)) return;
-      var r = row(t.date);
+      var day = tipDay(portal, t.date);
+      if (!inM(day)) return;
+      var r = row(day);
       r.online += Number(t.amount) || 0;
       r.onlineStatus[t.status] = r2((r.onlineStatus[t.status] || 0) + (Number(t.amount) || 0));
     });
