@@ -76,7 +76,7 @@ const portal = {
   days: [{ date: '2026-11-30', minutes: 281, wage: 14 }, { date: '2026-12-01', minutes: 321, wage: 14 }],
   shifts: [{ date: '2026-12-07', start: '2026-12-07T16:00:00+00:00', minutes: 300 },
            { date: '2026-12-12', start: '2026-12-12T08:15:00+00:00', minutes: 420 }],
-  tips: [{ date: '2026-11-30', amount: 10, status: 'reserved' }, { date: '2026-11-25', amount: 3, status: 'paid' },
+  tips: [{ date: '2026-11-30', amount: 10, status: 'reserved' }, { date: '2026-11-25', amount: 3, status: 'ready' },
          { date: '2026-12-01', amount: 9, status: 'reserved' }]
 };
 const dec = C.portalMonth(portal, [{ kind: 'cash', d: { cash: 6 }, meta: { day: '2026-12-01' } }], '2026-12', S, '2026-12-02');
@@ -88,7 +88,7 @@ assert.strictEqual(dec.last.pay, 74.9);
 assert.strictEqual(dec.last.total, 89.9);
 assert.strictEqual(dec.planned_h, 12);
 assert.strictEqual(dec.payMonth, C.r2(74.9 + 12 * 14));
-assert.deepStrictEqual(C.tipStatus(portal), { paid: 3, ready: 0, reserved: 19, sum: 22 });
+assert.deepStrictEqual(C.tipStatus(portal), { paid: 0, ready: 3, reserved: 19, sum: 22 });
 // Alte Bar-TG-Einträge ohne Tag: per Datum einer Schicht zugeordnet, sonst "ohne Schicht"
 const nov = C.portalMonth(portal, [
   { kind: 'state', ts: '2026-11-27T10:46:00Z', d: { online: 45, cash: 46, worked: 29 } },
@@ -122,6 +122,16 @@ assert.strictEqual(decT.rows.find((r) => r.date === '2026-12-20').online, 1); //
 assert.ok(!decT.rows.find((r) => r.date === '2026-12-03'));
 const novT = C.portalMonth(pTip, [], '2026-11', S, '2026-12-04');
 assert.strictEqual(novT.rows.find((r) => r.date === '2026-11-30').online, 7);
+
+// Auszahlung ('paid') ist kein Schicht-TG; Lager-Schicht (keine Fahrten) bekommt kein Online-TG
+const pPay = { days: [{ date: '2026-12-10', minutes: 194 }, { date: '2026-12-12', minutes: 306 }],
+  sheets: [{ date: '2026-12-10', trips: 0, driveMin: 0 }, { date: '2026-12-12', trips: 20, driveMin: 146 }],
+  tips: [{ date: '2026-12-11', amount: 96, status: 'paid' }, { date: '2026-12-11', amount: 1, status: 'reserved' },
+         { date: '2026-12-09', amount: 3, status: 'reserved' }, { date: '2026-12-05', amount: 13, status: 'done' }] };
+const decP = C.portalMonth(pPay, [], '2026-12', S, '2026-12-12');
+assert.strictEqual(decP.rows.find((r) => r.date === '2026-12-12').online, 4);
+assert.strictEqual(decP.rows.find((r) => r.date === '2026-12-10').online, 0);
+assert.deepStrictEqual(C.tipStatus(pPay), { paid: 96, ready: 0, reserved: 4, sum: 100 });
 
 // Alle Schichten, Hochrechnung, CSV
 portal.sheets = [{ date: '2026-12-01', start: '2026-12-01T15:58+01:00', end: '2026-12-01T21:27+01:00', driveMin: 199, otherMin: 123, pauseMin: 6, trips: 20, km: 0 }];

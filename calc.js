@@ -169,7 +169,8 @@
    *   { fetchedAt, hourlyWage,
    *     days:   [{ date:'2026-12-01', minutes:321, wage:14 }],        gearbeitet
    *     shifts: [{ date, start:'…Z', minutes:300, type:'Fix'|'Flex' }], geplant
-   *     tips:   [{ date, amount, status:'paid'|'ready'|'reserved' }] } Online-TG
+   *     tips:   [{ date, amount, status }] } Online-TG: 'reserved'/'ready' offen,
+   *             'done' schon ausgezahlt, 'paid' = Auszahlung (Sammelbetrag, nicht pro Schicht)
    * Manuell kommt nur noch Bar-Trinkgeld dazu (Einträge mit d.cash und
    * meta.day = Schichttag). Alte Einträge ohne Tag werden – wenn möglich –
    * über ihr Datum einer Schicht zugeordnet.
@@ -191,9 +192,12 @@
    * gehören zur nächsten gearbeiteten Schicht (höchstens 3 Tage später).
    */
   function tipDay(portal, date) {
-    var worked = {};
-    ((portal && portal.days) || []).forEach(function (d) { if (Number(d.minutes) > 0) worked[d.date] = 1; });
-    ((portal && portal.sheets) || []).forEach(function (x) { worked[x.date] = 1; });
+    var worked = {}, lager = {};
+    ((portal && portal.sheets) || []).forEach(function (x) {
+      if (!Number(x.trips) && !Number(x.driveMin)) lager[x.date] = 1; // Lager: keine Fahrten, kein Online-TG
+      else worked[x.date] = 1;
+    });
+    ((portal && portal.days) || []).forEach(function (d) { if (Number(d.minutes) > 0 && !lager[d.date]) worked[d.date] = 1; });
     if (worked[date]) return date;
     var d = new Date(date + 'T12:00:00');
     if (isNaN(d)) return date;
@@ -237,6 +241,7 @@
       if (Number(d.wage)) r.wage = Number(d.wage);
     });
     ((portal && portal.tips) || []).forEach(function (t) {
+      if (t.status === 'paid') return; // Auszahlung (Sammelbetrag), kein verdientes TG
       var day = tipDay(portal, t.date);
       if (!inM(day)) return;
       var r = row(day);

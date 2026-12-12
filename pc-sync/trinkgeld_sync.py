@@ -39,7 +39,7 @@ from datetime import datetime, timezone
 
 APP = 'TrinkgeldSync'
 PORT = 47811
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 
 # ---------- flaschenpost (öffentliche Werte aus dem Portal-Frontend) ----------
 FP_AUTH = 'https://fauth.flaschenpost.de'
@@ -459,6 +459,35 @@ def summarize_sheets(dcs: dict) -> list:
     return out
 
 
+def merge_tips(old, new):
+    """Online-TG zusammenführen.
+
+    Das Portal listet unter „ausgezahlt“ Auszahlungen (ein Betrag am Auszahlungstag),
+    nicht verdientes Trinkgeld. Bei einer Auszahlung schrumpfen die Tagesbeträge unter
+    „reserviert“/„auszahlbar“. Darum: Auszahlungen getrennt halten (status 'paid'),
+    und je Tag nie weniger verdient zeigen als schon einmal gesehen – der Teil, der
+    nicht mehr offen ist, bleibt als status 'done' erhalten.
+    """
+    def r2(x):
+        return round(float(x or 0) + 1e-9, 2)
+    old = old or []
+    paid = {(t['date'], r2(t['amount'])): t for t in old if t.get('status') == 'paid'}
+    paid.update({(t['date'], r2(t['amount'])): t for t in new if t.get('status') == 'paid'})
+    cur = [t for t in new if t.get('status') != 'paid']
+    cur_sum, old_sum = {}, {}
+    for t in cur:
+        cur_sum[t['date']] = cur_sum.get(t['date'], 0) + float(t.get('amount') or 0)
+    for t in old:
+        if t.get('status') != 'paid':
+            old_sum[t['date']] = old_sum.get(t['date'], 0) + float(t.get('amount') or 0)
+    out = list(cur) + list(paid.values())
+    for d, v in old_sum.items():
+        rest = r2(v - cur_sum.get(d, 0))
+        if rest > 0:
+            out.append({'date': d, 'amount': rest, 'status': 'done'})
+    return sorted(out, key=lambda t: (t['date'], t.get('status') or ''))
+
+
 def archive_merge(days, shifts, tips, sheets):
     """Neue Portal-Daten mit dem lokalen Archiv zusammenführen, damit alte Schichten
     erhalten bleiben, auch wenn das Portal sie irgendwann nicht mehr anzeigt."""
@@ -473,9 +502,7 @@ def archive_merge(days, shifts, tips, sheets):
         return [m[k] for k in sorted(m)]
     days = by_date(a.get('days'), days)
     sheets = by_date(a.get('sheets'), sheets)
-    # Trinkgeld: für Tage, die das Portal liefert, gilt der neue Stand, sonst das Archiv
-    new_dates = {t['date'] for t in tips}
-    tips = sorted([t for t in a.get('tips') or [] if t['date'] not in new_dates] + tips, key=lambda t: t['date'])
+    tips = merge_tips(a.get('tips'), tips)
     # Geplante Schichten: alle je gesehenen behalten (für Plan-vs-Ist)
     m = {(x.get('id') or x['date'] + (x.get('start') or '')): x for x in a.get('shifts') or []}
     m.update({(x.get('id') or x['date'] + (x.get('start') or '')): x for x in shifts})
