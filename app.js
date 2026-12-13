@@ -199,8 +199,21 @@
     setText('monthHint', auto ? 'automatisch' : 'manuell');
     setText('totalNow', eur.format(s.total));
     setText('payNow', eur.format(s.pay));
-    setText('payNowHint', fmtH(s.worked) + ' × ' + eur0(store.settings.wage) +
-      (store.settings.deductionPct ? ' − ' + num.format(store.settings.deductionPct) + ' %' : ''));
+    if (auto) {
+      setText('payLabel', 'Lohn netto');
+      setText('totalLabel', 'Netto-Lohn + Trinkgeld');
+      setText('payNowHint', s.payroll.slip ? 'laut Abrechnung'
+        : 'brutto ' + eur.format(s.gross) + ' − ' + eur.format(s.payroll.deductions));
+      renderPayroll(s);
+      setText('payMonthHint', 'brutto ' + eur.format(s.payrollMonth.gross));
+    } else {
+      setText('payLabel', 'Lohn');
+      setText('totalLabel', 'Lohn + Trinkgeld');
+      setText('payNowHint', fmtH(s.worked) + ' × ' + eur0(store.settings.wage) +
+        (store.settings.deductionPct ? ' − ' + num.format(store.settings.deductionPct) + ' %' : ''));
+      setText('payMonthHint', '');
+    }
+    $('payrollCard').hidden = !auto || !(s.gross > 0);
     setText('tips', eur.format(s.tips));
     setText('tipsHint', 'online ' + eur0(s.online) + ' · bar ' + eur0(s.cash));
     setText('worked', fmtH(s.worked));
@@ -227,6 +240,34 @@
     renderLog(entries());
     $('tabs').hidden = !auto && !p;
     if (activeTab === 'analysis') renderAnalysis();
+  }
+
+  function renderPayroll(s) {
+    var pr = s.payroll;
+    var c = pr.slip ? pr.calc : pr;
+    setText('prTag', pr.slip ? 'laut Abrechnung' : 'berechnet');
+    setText('prGross', eur.format(pr.gross));
+    setText('prGrossHint', fmtH(s.worked) + ' × ' + eur0(store.settings.wage) +
+      (pr.svDays < 30 ? ' · Teilmonat ' + pr.svDays + ' Tage' : ''));
+    $('prSvRow').hidden = $('prTaxRow').hidden = !!pr.slip;
+    setText('prSv', '− ' + eur.format(c.sv));
+    setText('prSvHint', c.sv ? 'KV ' + eur.format(c.kv) + ' · RV ' + eur.format(c.rv) +
+      ' · AV ' + eur.format(c.av) + ' · PV ' + eur.format(c.pv) : 'unter 603 €: keine');
+    setText('prTax', '− ' + eur.format(c.tax));
+    setText('prTaxHint', c.tax ? 'Lohnsteuer ' + eur.format(c.lst) + (c.kist ? ' · Kirche ' + eur.format(c.kist) : '') +
+      (c.soli ? ' · Soli ' + eur.format(c.soli) : '') : 'Lohnsteuer 0 € (unter dem Freibetrag)');
+    setText('prNet', eur.format(pr.net));
+    setText('prTips', '+ ' + eur.format(s.tips));
+    setText('prTotal', eur.format(C.r2(pr.net + s.tips)));
+    var note;
+    if (pr.slip) {
+      var diff = C.r2(pr.net - c.net);
+      note = 'Abzüge ' + eur.format(pr.deductions) + '. Berechnet wären ' + eur.format(c.net) + ' netto' +
+        (Math.abs(diff) >= 0.01 ? ' (' + fmtSigned(diff, '€') + ' Unterschied).' : ' – stimmt genau.');
+    } else {
+      note = 'Midijob, Steuerklasse I. Sobald die echte Abrechnung da ist, kannst du sie eintragen.';
+    }
+    setText('prNote', note);
   }
 
   function renderSyncPill() {
@@ -493,10 +534,26 @@
           field(form, f).placeholder = '0';
         });
         break;
-      case 'settings':
+      case 'settings': {
+        var tx = store.settings.tax || {};
         field(form, 'wage').value = inputVal(store.settings.wage);
-        field(form, 'deductionPct').value = inputVal(store.settings.deductionPct) || '0';
+        field(form, 'startDate').value = tx.startDate || '';
+        field(form, 'kvZusatz').value = inputVal(tx.kvZusatz != null ? tx.kvZusatz : 3.5);
+        field(form, 'church').checked = tx.church !== false;
+        field(form, 'pvChildless').checked = !!tx.pvChildless;
         break;
+      }
+      case 'slip': {
+        var sl = (store.settings.payslips || {})[currentKey];
+        var v = usePortal(currentKey) ? viewOf(currentKey) : null;
+        setText('slipMonth', monthShort.format(new Date(currentKey + '-15T12:00:00')));
+        field(form, 'gross').value = sl ? inputVal(sl.gross) : '';
+        field(form, 'net').value = sl ? inputVal(sl.net) : '';
+        field(form, 'gross').placeholder = v ? inputVal(v.gross) : '';
+        setText('slipHint', v ? 'Berechnet: ' + eur.format(v.gross) + ' brutto → ' +
+          eur.format((v.payroll.slip ? v.payroll.calc : v.payroll).net) + ' netto' : '');
+        break;
+      }
     }
     updateHints(form);
   }
@@ -570,6 +627,21 @@
         toast(e ? 'Schicht gespeichert' : 'Keine Änderung', e);
         break;
       }
+      case 'slip': {
+        var g = val(form, 'gross'), n = val(form, 'net');
+        var slips = Object.assign({}, store.settings.payslips || {});
+        if (g == null && n == null) {
+          delete slips[currentKey];
+        } else {
+          if (!(g > 0) || n == null || n < 0 || n > g) { toast('Brutto und Auszahlung prüfen'); return false; }
+          slips[currentKey] = { gross: C.r2(g), net: C.r2(n) };
+        }
+        store.settings.payslips = slips;
+        save();
+        if (remote) remote.saveSettings(store.settings);
+        toast(slips[currentKey] ? 'Abrechnung gespeichert' : 'Abrechnung entfernt – wird wieder berechnet');
+        break;
+      }
       case 'online': {
         var total = val(form, 'onlineTotal');
         if (total == null) { toast('Bitte Gesamtstand eingeben'); return false; }
@@ -590,10 +662,16 @@
       }
       case 'settings': {
         var w = val(form, 'wage');
-        var p = val(form, 'deductionPct');
+        var kz = val(form, 'kvZusatz');
         if (w == null || w < 0) { toast('Ungültiger Stundenlohn'); return false; }
+        if (kz != null && (kz < 0 || kz > 10)) { toast('KV-Zusatzbeitrag bitte in %, z. B. 3,5'); return false; }
         store.settings.wage = C.r2(w);
-        store.settings.deductionPct = Math.min(100, Math.max(0, C.r2(p || 0)));
+        store.settings.tax = {
+          startDate: field(form, 'startDate').value || '',
+          kvZusatz: kz == null ? 3.5 : C.r2(kz),
+          church: field(form, 'church').checked,
+          pvChildless: field(form, 'pvChildless').checked
+        };
         save();
         if (remote) remote.saveSettings(store.settings);
         toast('Einstellungen gespeichert');
@@ -603,6 +681,8 @@
     render();
     return true;
   }
+
+  $('slipBtn').addEventListener('click', function () { openSheet('sheetSlip'); });
 
   document.querySelectorAll('[data-open]').forEach(function (b) {
     b.addEventListener('click', function () { openSheet(b.dataset.open); });

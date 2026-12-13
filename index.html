@@ -11,7 +11,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=202612122030">
+  <link rel="stylesheet" href="styles.css?v=202612131500">
 </head>
 <body>
   <header class="top">
@@ -77,9 +77,9 @@
     <section class="card hero" id="monthCard">
       <div class="eyebrow"><span id="monthTitle">Bisher</span><span id="monthHint"></span></div>
       <div class="big" id="totalNow">0,00 €</div>
-      <div class="muted">Lohn + Trinkgeld</div>
+      <div class="muted" id="totalLabel">Lohn + Trinkgeld</div>
       <div class="split">
-        <div><small>Lohn</small><b id="payNow">0 €</b><span class="tiny muted" id="payNowHint"></span></div>
+        <div><small id="payLabel">Lohn</small><b id="payNow">0 €</b><span class="tiny muted" id="payNowHint"></span></div>
         <div><small>Trinkgeld</small><b id="tips">0 €</b><span class="tiny muted" id="tipsHint"></span></div>
       </div>
       <div class="tiles">
@@ -90,6 +90,22 @@
     </section>
 
     <!-- Prognose -->
+    <section class="card" id="payrollCard" hidden>
+      <div class="row-head">
+        <h2>Lohnabrechnung</h2>
+        <span class="tag" id="prTag">berechnet</span>
+      </div>
+      <dl class="rows">
+        <div class="r"><dt>Brutto<span class="tiny muted" id="prGrossHint"></span></dt><dd id="prGross">0 €</dd></div>
+        <div class="r" id="prSvRow"><dt>− Sozialversicherung<span class="tiny muted" id="prSvHint"></span></dt><dd id="prSv">0 €</dd></div>
+        <div class="r" id="prTaxRow"><dt>− Steuern<span class="tiny muted" id="prTaxHint"></span></dt><dd id="prTax">0 €</dd></div>
+        <div class="r strong"><dt>= Netto-Lohn</dt><dd id="prNet">0 €</dd></div>
+        <div class="r"><dt>+ Trinkgeld<span class="tiny muted">steuer- und abgabenfrei</span></dt><dd id="prTips">0 €</dd></div>
+        <div class="r strong"><dt>= Auf die Hand</dt><dd id="prTotal">0 €</dd></div>
+      </dl>
+      <div class="tiny muted" id="prNote"></div>
+      <button type="button" class="btn block" id="slipBtn">Echte Abrechnung eintragen</button>
+    </section>
     <section class="card" id="forecastCard">
       <div class="row-head">
         <h2>Prognose Monatsende</h2>
@@ -98,7 +114,7 @@
       <div class="progress" aria-hidden="true"><div class="bar" id="progressBar"></div></div>
       <div class="tiny muted" id="progressHint"></div>
       <dl class="rows">
-        <div class="r"><dt>Lohn</dt><dd id="payMonth">0 €</dd></div>
+        <div class="r"><dt>Netto-Lohn<span class="tiny muted" id="payMonthHint"></span></dt><dd id="payMonth">0 €</dd></div>
         <div class="r"><dt>+ bisheriges Trinkgeld</dt><dd id="forecastCurrentTips">0 €</dd></div>
         <div class="r strong"><dt>+ hochgerechnetes Trinkgeld<span class="tiny muted" id="projHint"></span></dt><dd id="forecastProjected">0 €</dd></div>
       </dl>
@@ -299,9 +315,12 @@
       </div>
       <div class="grid2">
         <label class="field"><span>Stundenlohn (€)</span><input name="wage" inputmode="decimal" autocomplete="off"></label>
-        <label class="field"><span>Abzüge vom Lohn (%)</span><input name="deductionPct" inputmode="decimal" autocomplete="off"></label>
+        <label class="field"><span>Eintritt (Datum)</span><input name="startDate" type="date"></label>
+        <label class="field"><span>KV-Zusatzbeitrag (%)</span><input name="kvZusatz" inputmode="decimal" autocomplete="off"></label>
       </div>
-      <p class="muted tiny">Abzüge nur auf den Lohn, nicht aufs Trinkgeld. Minijob meist 0 % (3,6 % mit Rentenversicherung).</p>
+      <label class="check"><input type="checkbox" name="church"><span>Kirchensteuer (9 %)</span></label>
+      <label class="check"><input type="checkbox" name="pvChildless"><span>Kinderlos und mindestens 23 (Pflege-Zuschlag)</span></label>
+      <p class="muted tiny">Netto wird wie auf der flaschenpost-Abrechnung gerechnet: Midijob (Übergangsbereich), Steuerklasse I. Trinkgeld bleibt steuer- und abgabenfrei.</p>
       <button type="submit" class="btn primary block">Speichern</button>
       <hr>
       <div class="grid2">
@@ -314,10 +333,23 @@
     </form>
   </dialog>
 
+  <dialog class="sheet" id="sheetSlip">
+    <form method="dialog" data-action="slip">
+      <div class="sheet-head"><h3>Abrechnung <span id="slipMonth"></span></h3><button type="button" class="x" data-close aria-label="Schließen">✕</button></div>
+      <p class="muted tiny">Werte von der Entgeltabrechnung: „Gesamt-Brutto“ und „Auszahlungsbetrag“. Leer lassen und speichern, um wieder zu rechnen.</p>
+      <div class="grid2">
+        <label class="field"><span>Gesamt-Brutto (€)</span><input name="gross" inputmode="decimal" autocomplete="off"></label>
+        <label class="field"><span>Auszahlung (€)</span><input name="net" inputmode="decimal" autocomplete="off"></label>
+      </div>
+      <div class="hint" id="slipHint"></div>
+      <button type="submit" class="btn primary block">Speichern</button>
+    </form>
+  </dialog>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="calc.js?v=202612122030"></script>
-  <script src="app.js?v=202612122030"></script>
-  <script type="module" src="sync.js?v=202612122030"></script>
+  <script src="calc.js?v=202612131500"></script>
+  <script src="app.js?v=202612131500"></script>
+  <script type="module" src="sync.js?v=202612131500"></script>
 </body>
 </html>

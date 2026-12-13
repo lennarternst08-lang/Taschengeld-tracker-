@@ -154,4 +154,22 @@ const csv = C.toCSV(all).split('\n');
 assert.strictEqual(csv[0].split(',')[0], 'date');
 assert.strictEqual(csv.length, 3);
 
+// Brutto → Netto: Entgeltabrechnung November 2026 (Teilmonat ab 20.11., 11 SV-Tage)
+const nov26 = C.payroll(563.22, { svDays: 11, year: 2026 });
+assert.deepStrictEqual([nov26.beAN, nov26.kv, nov26.rv, nov26.av, nov26.pv, nov26.sv], [489.79, 44.32, 45.55, 6.37, 8.82, 105.06]);
+assert.deepStrictEqual([nov26.lst, nov26.kist, nov26.tax, nov26.net], [5.28, 0.44, 5.72, 452.44]);
+assert.strictEqual(C.svDaysFor('2026-11', '2026-11-20'), 11);
+assert.strictEqual(C.svDaysFor('2026-12', '2026-11-20'), 30);
+assert.strictEqual(C.payroll(500, { year: 2026 }).net, 500);          // unter 603 €: keine Abzüge
+assert.strictEqual(C.payroll(2500, { year: 2026 }).beAN, 2500);       // über Übergangsbereich: voll
+// Monat: Netto auf die Schichten verteilt; echte Abrechnung hat Vorrang
+const pNov = { days: [{ date: '2026-11-20', minutes: 2413.8 }] };
+const mNov = C.portalMonth(pNov, [], '2026-11', S, '2026-12-13');
+assert.strictEqual(mNov.gross, 563.22);
+assert.strictEqual(mNov.pay, 452.44);
+assert.strictEqual(mNov.payroll.svDays, 11);
+const mSlip = C.portalMonth(pNov, [], '2026-11', { wage: 14, payslips: { '2026-11': { gross: 563.22, net: 450 } } }, '2026-12-13');
+assert.strictEqual(mSlip.pay, 450);
+assert.ok(mSlip.payroll.slip);
+
 console.log('Alle Tests bestanden ✓');

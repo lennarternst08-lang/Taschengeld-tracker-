@@ -226,7 +226,7 @@
    */
   function portalMonth(portal, entries, key, settings, today, avgTipPerHour) {
     var wage0 = Number(settings && settings.wage) || Number(portal && portal.hourlyWage) || 0;
-    var factor = 1 - (Number(settings && settings.deductionPct) || 0) / 100;
+    var factor = 1; // Abzüge rechnet payroll() echt aus (Brutto → Netto)
     var inM = function (date) { return String(date).slice(0, 7) === key; };
 
     var rows = {};
@@ -277,12 +277,10 @@
     var list = Object.keys(rows).sort().map(function (k) {
       var r = rows[k];
       r.hours = rH(r.minutes / 60);
-      r.pay = r2(r.hours * r.wage * factor);
+      r.gross = r2(r.hours * r.wage * factor);
       r.online = r2(r.online);
       r.cash = r2(r.cash);
       r.tips = r2(r.online + r.cash);
-      r.total = r2(r.pay + r.tips);
-      r.perHour = r.hours > 0 ? r2(r.total / r.hours) : 0;
       r.tipPerHour = r.hours > 0 ? r2(r.tips / r.hours) : 0;
       r.cashCovered = !r.cashSet && !!freeUntil && r.date <= freeUntil;
       r.sheet = sheetsByDate[r.date] || null;
@@ -294,19 +292,47 @@
       return inM(s.date) && (!today || s.date >= today) && !(rows[s.date] && rows[s.date].minutes > 0);
     }).map(function (s) {
       var h = rH((Number(s.minutes) || 0) / 60);
-      var pay = r2(h * wage0 * factor);
       var est = avgTipPerHour != null ? r2(h * avgTipPerHour) : null;
       return { date: s.date, start: s.start, hours: h, type: s.type, warehouse: s.warehouse,
-               pay: pay, tipsEst: est, totalEst: est != null ? r2(pay + est) : pay };
+               gross: r2(h * wage0 * factor), tipsEst: est };
+    });
+
+    // Brutto → Netto für den Monat. Liegt die echte Abrechnung vor, gilt sie.
+    var gross = 0, grossPlanned = 0;
+    list.forEach(function (r) { gross += r.gross; });
+    planned.forEach(function (x) { grossPlanned += x.gross; });
+    gross = r2(gross); grossPlanned = r2(grossPlanned);
+    var st = (settings && settings.tax) || {};
+    var firstDay = ((portal && portal.days) || []).reduce(function (m, d) { return !m || d.date < m ? d.date : m; }, '');
+    var popt = { svDays: svDaysFor(key, st.startDate || firstDay), year: Number(key.slice(0, 4)),
+                 kvZusatz: st.kvZusatz, church: st.church, pvChildless: st.pvChildless };
+    var slip = settings && settings.payslips && settings.payslips[key];
+    var pr = payroll(gross, popt);
+    if (slip && Number(slip.gross) > 0) {
+      pr = { gross: r2(slip.gross), net: r2(slip.net), deductions: r2(slip.gross - slip.net), slip: true,
+             svDays: popt.svDays, calc: pr };
+    }
+    var prMonth = grossPlanned > 0 ? payroll(gross + grossPlanned, popt) : pr;
+    var ratio = pr.gross > 0 ? pr.net / pr.gross : 1;
+    var ratioM = prMonth.gross > 0 ? prMonth.net / prMonth.gross : ratio;
+    list.forEach(function (r) {
+      r.pay = r2(r.gross * ratio);
+      r.total = r2(r.pay + r.tips);
+      r.perHour = r.hours > 0 ? r2(r.total / r.hours) : 0;
+    });
+    planned.forEach(function (x) {
+      x.pay = r2(x.gross * ratioM);
+      x.totalEst = x.tipsEst != null ? r2(x.pay + x.tipsEst) : x.pay;
     });
 
     var worked = 0, pay = 0, online = 0, cash = cashFree, plannedHours = 0;
     list.forEach(function (r) { worked += r.hours; pay += r.pay; online += r.online; cash += r.cash; });
     planned.forEach(function (s) { plannedHours += s.hours; });
     worked = rH(worked); plannedHours = rH(plannedHours);
+    pay = pr.net; // exakt wie berechnet/abgerechnet (Zeilen sind anteilig gerundet)
     var tips = r2(online + cash);
     var tipPerHour = worked > 0 ? tips / worked : 0;
-    var payPlanned = plannedHours * wage0 * factor;
+    var payPlanned = r2(prMonth.net - pr.net);
     var totalHours = rH(worked + plannedHours);
     var last = null;
     for (var i = list.length - 1; i >= 0; i--) { if (list[i].minutes > 0) { last = list[i]; break; } }
@@ -319,6 +345,9 @@
       planned_h: plannedHours,
       totalHours: totalHours,
       pay: r2(pay),
+      gross: gross,
+      payroll: pr,
+      payrollMonth: prMonth,
       online: r2(online),
       cash: r2(cash),
       cashFree: r2(cashFree),
@@ -376,6 +405,7 @@
           trips: sh ? sh.trips : null,
           km: sh && sh.km ? sh.km : null,
           pay: r.pay,
+          payGross: r.gross,
           tipOnline: r.online,
           tipCash: r.cash,
           cashKnown: r.cashSet,
@@ -415,7 +445,7 @@
   }
 
   var CSV_COLS = ['date', 'weekday', 'start', 'end', 'plannedStart', 'plannedMinutes', 'shiftType', 'workMinutes',
-    'driveMinutes', 'otherMinutes', 'pauseMinutes', 'trips', 'km', 'pay', 'tipOnline', 'tipCash', 'cashKnown',
+    'driveMinutes', 'otherMinutes', 'pauseMinutes', 'trips', 'km', 'payGross', 'pay', 'tipOnline', 'tipCash', 'cashKnown',
     'tips', 'total', 'tipPerHour', 'totalPerHour'];
 
   function toCSV(shifts) {
@@ -427,6 +457,89 @@
     return [CSV_COLS.join(',')].concat((shifts || []).map(function (s) {
       return CSV_COLS.map(function (c) { return esc(s[c]); }).join(',');
     })).join('\n');
+  }
+
+  /* ======================================================================
+   * Brutto → Netto (Midijob/Übergangsbereich, Steuerklasse I)
+   * Nachgerechnet an der Entgeltabrechnung November 2026 (cent-genau):
+   * Teilmonat 11 SV-Tage, 563,22 € brutto → SV 105,06 €, LSt 5,28 €, KiSt 0,44 €.
+   * ==================================================================== */
+  var PAYROLL_YEAR = {
+    2026: { G: 603, OG: 2000, gfb: 12348 },
+    2027: { G: 633, OG: 2000, gfb: 12348 }  // Steuerwerte 2027 noch wie 2026
+  };
+
+  /** Einkommensteuer-Grundtarif (§ 32a EStG, Werte 2026) */
+  function estTarif(x, gfb) {
+    x = Math.floor(x);
+    if (x <= gfb) return 0;
+    if (x <= 17799) { var y = (x - gfb) / 1e4; return Math.floor((914.51 * y + 1400) * y); }
+    if (x <= 69878) { var z = (x - 17799) / 1e4; return Math.floor((173.10 * z + 2397) * z + 1034.87); }
+    if (x <= 277825) return Math.floor(0.42 * x - 11135.63);
+    return Math.floor(0.45 * x - 19470.38);
+  }
+
+  function floorC(x) { return Math.floor(x * 100 + 1e-6) / 100; }
+
+  /** Jahres-Lohnsteuer StKl I aus Jahresarbeitslohn */
+  function lstJahr(jahresLohn, o, yp) {
+    var pv = 1.8 + (o.pvChildless ? 0.6 : 0);
+    var vorsorge = Math.ceil(jahresLohn * 0.093 + jahresLohn * (7.0 + o.kvZusatz / 2 + pv) / 100);
+    var zve = jahresLohn - 1230 - 36 - vorsorge;
+    return estTarif(Math.max(0, zve), yp.gfb);
+  }
+
+  /**
+   * payroll(brutto, { svDays:1..30, year, kvZusatz:3.5, church:true, churchPct:9, pvChildless:false })
+   * → { gross, svDays, beAN, kv, rv, av, pv, sv, lst, kist, soli, tax, deductions, net }
+   */
+  function payroll(gross, opts) {
+    var o = opts || {};
+    var days = Math.min(30, Math.max(1, Number(o.svDays) || 30));
+    var yp = PAYROLL_YEAR[o.year] || PAYROLL_YEAR[2026];
+    var kvZ = o.kvZusatz != null ? Number(o.kvZusatz) : 3.5;
+    var oo = { kvZusatz: kvZ, pvChildless: !!o.pvChildless };
+    gross = r2(Number(gross) || 0);
+
+    // Sozialversicherung: beitragspflichtige Einnahme im Übergangsbereich (Grenzen anteilig nach SV-Tagen)
+    var G = yp.G * days / 30, OG = yp.OG * days / 30;
+    var be;
+    if (gross <= G) be = 0;
+    else if (gross >= OG) be = gross;
+    else be = floorC(OG / (OG - G) * (gross - G));
+    var pvPct = 1.8 + (oo.pvChildless ? 0.6 : 0);
+    var kv = r2(be * 0.073) + r2(be * kvZ / 2 / 100);
+    var rv = r2(be * 0.093), av = r2(be * 0.013), pv = r2(be * pvPct / 100);
+    var sv = r2(kv + rv + av + pv);
+
+    // Lohnsteuer: voller Monat → Monatstabelle, Teilmonat → Tagestabelle
+    var church = o.church !== false;
+    var cPct = (Number(o.churchPct) || 9) / 100;
+    var lst, kist, soli = 0;
+    if (days >= 30) {
+      var lj = lstJahr(gross * 12, oo, yp);
+      lst = floorC(lj / 12);
+      kist = church ? floorC(lst * cPct) : 0;
+      if (lj > 20350) soli = floorC(Math.min(lj * 0.055, (lj - 20350) * 0.119) / 12);
+    } else {
+      var ld = floorC(lstJahr(gross / days * 360, oo, yp) / 360);
+      lst = r2(ld * days);
+      kist = church ? r2(floorC(ld * cPct) * days) : 0;
+    }
+    var tax = r2(lst + kist + soli);
+    return {
+      gross: gross, svDays: days, beAN: be,
+      kv: r2(kv), rv: rv, av: av, pv: pv, sv: sv,
+      lst: lst, kist: kist, soli: soli, tax: tax,
+      deductions: r2(sv + tax), net: r2(gross - sv - tax)
+    };
+  }
+
+  /** SV-Tage eines Monats: im Eintrittsmonat ab Eintritt (Monat = 30 Tage), sonst 30 */
+  function svDaysFor(key, startDate) {
+    if (!startDate || String(startDate).slice(0, 7) !== key) return 30;
+    var d = Number(String(startDate).slice(8, 10)) || 1;
+    return Math.max(1, 30 - Math.min(d, 30) + 1);
   }
 
   var api = {
@@ -450,7 +563,9 @@
     avgTipPerHour: avgTipPerHour,
     groupShifts: groupShifts,
     CSV_COLS: CSV_COLS,
-    toCSV: toCSV
+    toCSV: toCSV,
+    payroll: payroll,
+    svDaysFor: svDaysFor
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
